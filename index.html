@@ -521,6 +521,14 @@ tfoot td { font-weight: 650; background: var(--surface-2); }
 .fixtbl .psel { max-width: 132px; padding: 5px 7px; }
 /* docházka týmu – řazení a skupiny podle projektu */
 .tsortbar { gap: 8px; }
+.absu { max-width: 230px; }
+.mdusers { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 4px 12px; max-height: 240px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+.mdu { display: flex; align-items: center; gap: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.mdu input { flex: none; }
+.mdtimes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 860px) { .mdtimes { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+#mdall { color: var(--primary); }
+@media (max-width: 860px) { .absu { order: 10; flex: 1 1 100%; max-width: none; } }
 @media (min-width: 861px) { .tsortbar .spacer, .fixbarb .spacer, .fixbar .spacer { flex: 0 0 18px; } } /* Opravit časy hned vedle řazení, ne na druhém konci obrazovky */
 .seg.sm button { padding: 5px 11px; font-size: 13px; }
 tr.tgrp td { background: var(--surface-2); font-size: 13px; padding-top: 6px; padding-bottom: 6px; border-top: 1px solid var(--border); }
@@ -1739,7 +1747,8 @@ function paintTeamDay(box, el, st, raw) {
   const gTint = i => bySort === 'proj' && gp[i] !== null ? ' gtint" style="--gc:' + projColor(gp[i]) + '"' : '"';
   box.innerHTML = (st.date === localDate() ? '<div class="stats tstats"><div class="stat"><div class="v">' + counts.IN + '</div><div class="l">V práci</div></div><div class="stat"><div class="v">' + counts.BREAK + '</div><div class="l">Na přestávce</div></div><div class="stat"><div class="v">' + counts.OUT + '</div><div class="l">Mimo práci</div></div><div class="stat"><div class="v">' + all.filter(r => r.day.absences.length).length + '</div><div class="l">Absence</div></div></div>' : '') +
     '<div class="row fixbar tsortbar"><span class="muted small">Řadit:</span><div class="seg sm"><button data-tsort="name" class="' + (bySort === 'name' ? 'on' : '') + '">Abecedně</button><button data-tsort="proj" class="' + (bySort === 'proj' ? 'on' : '') + '">Podle projektu</button></div><div class="spacer"></div>' +
-    (isMgr() && list.length ? '<button class="btn sm" id="tfixon">Opravit časy</button>' : '') + '</div>' +
+    (isMgr() && list.length ? '<button class="btn sm" id="tfixon">Opravit časy</button>' : '') +
+    (isMgr() ? '<button class="btn sm" id="tmulti">Vícedenní práce</button>' : '') + '</div>' +
     '<div class="tcards">' + (list.length ? list.map((r, i) => {
       const c = r.day.calc, s = STATE[c.state], pr = Object.keys(c.projects);
       return grpHead(i, false) + '<div class="tcard click' + gTint(i) + ' data-u="' + esc(r.user.email) + '"><div class="tc1">' + teamName(r.user) + (st.date === localDate() ? badge(s[0], s[1]) : '') + '</div>' +
@@ -1765,6 +1774,7 @@ function paintTeamDay(box, el, st, raw) {
   };
   $$('[data-u]', box).forEach(tr => tr.onclick = () => openDay(tr.dataset.u, st.date, patched(tr.dataset.u)));
   hoverPrefetch($$('[data-u]', box), n => [n.dataset.u, st.date]);
+  const mb = $('#tmulti', box); if (mb) mb.onclick = () => multiDayForm(st.date, () => VIEWS.team(el, {})).catch(fail);
   const fx = $('#tfixon', box); if (fx) fx.onclick = () => startTeamFix(box, el, st, list.map(r => r.user.email)).catch(fail);
 }
 
@@ -1788,6 +1798,48 @@ async function startTeamFix(box, el, st, emails) {
     S.teamFix.rows = rows;
     renderTeamFix(box, el, st);
   } catch (err) { S.teamFix = null; S.fixEdits = {}; S.fixProj = {}; fail(err); VIEWS.team(el, {}); }
+}
+/* vícedenní práce: jeden příchod a odchod až o několik dní později (max 7 dní), pro více pracovníků najednou */
+async function multiDayForm(date, done) {
+  const users = await ensureUsers();
+  const coll = new Intl.Collator('cs', { sensitivity: 'base' });
+  const list = users.filter(u => u.active).slice().sort((a, b) => coll.compare(a.lastName || a.name, b.lastName || b.name) || coll.compare(a.firstName || '', b.firstName || ''));
+  const plus = (d, n) => { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() + n); return localDate(x); };
+  const to = plus(date, 2) > localDate() ? localDate() : plus(date, 2);
+  const m = openModal('Vícedenní práce', '<form id="mdf" class="grid2">' +
+    '<div class="f" style="grid-column:1/-1"><span>Pracovníci <a class="small" id="mdall" style="margin-left:8px;cursor:pointer">vybrat všechny</a></span><div class="mdusers">' +
+    list.map(u => '<label class="mdu"><input type="checkbox" name="u" value="' + esc(u.email) + '"> <span><b>' + esc(u.lastName || u.name) + '</b>' + (u.lastName ? ' ' + esc(u.firstName || '') : '') + '</span></label>').join('') + '</div></div>' +
+    '<label class="f" style="grid-column:1/-1">Projekt<select name="projectId"><option value="">Bez projektu</option>' + S.boot.projects.map(p => '<option value="' + esc(p.id) + '">' + esc(p.code + ' – ' + p.name) + '</option>').join('') + '</select></label>' +
+    '<div class="mdtimes" style="grid-column:1/-1"><label class="f">Příchod – den<input name="fromDate" type="date" required value="' + date + '"></label><label class="f">Příchod – čas<input name="fromTime" type="time" required></label>' +
+    '<label class="f">Odchod – den<input name="toDate" type="date" required value="' + to + '"></label><label class="f">Odchod – čas<input name="toTime" type="time" required></label></div>' +
+    '<label class="f" style="grid-column:1/-1">Poznámka<input name="note" maxlength="200"></label>' +
+    '<div class="muted small" style="grid-column:1/-1">Zapíše se jeden příchod a jeden odchod; práce běží nepřetržitě a čas se rozdělí do jednotlivých dnů. Nejvýš 7 dní. Přestávka se počítá jednou za celou práci podle nastavení (lze změnit v detailu dne). Pracovník v tom období nesmí mít jiné záznamy.</div>' +
+    '<div id="mdsum" class="small" style="grid-column:1/-1"></div>' +
+    '<div class="row" style="grid-column:1/-1"><button class="btn primary" type="submit">Zapsat</button><button class="btn" type="button" data-close>Zavřít</button></div></form>', true);
+  const f = $('#mdf', m);
+  const sync = () => {
+    const sel = $$('input[name=u]:checked', f).length;
+    let txt = 'Vybráno pracovníků: ' + sel;
+    if (f.fromDate.value && f.fromTime.value && f.toDate.value && f.toTime.value) {
+      const a = new Date(f.fromDate.value + 'T' + f.fromTime.value), b = new Date(f.toDate.value + 'T' + f.toTime.value), h = (b - a) / 36e5;
+      txt += h > 0 ? ' · délka ' + Math.floor(h) + ' h' + (Math.round((h % 1) * 60) ? ' ' + Math.round((h % 1) * 60) + ' min' : '') : ' · <span style="color:var(--bad)">odchod musí být po příchodu</span>';
+    }
+    $('#mdsum', m).innerHTML = txt;
+  };
+  f.addEventListener('input', sync); f.addEventListener('change', sync); sync();
+  f.fromDate.onchange = () => { if (f.toDate.value < f.fromDate.value) f.toDate.value = f.fromDate.value; sync(); };
+  $('#mdall', m).onclick = () => { const all = $$('input[name=u]', f), on = all.some(x => !x.checked); all.forEach(x => { x.checked = on; }); $('#mdall', m).textContent = on ? 'zrušit výběr' : 'vybrat všechny'; sync(); };
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const emails = $$('input[name=u]:checked', f).map(x => x.value);
+    if (!emails.length) return fail(new Error('Vyberte pracovníky.'));
+    try {
+      const r = await call('saveMultiDay', { emails: emails, projectId: f.projectId.value, fromDate: f.fromDate.value, fromTime: f.fromTime.value, toDate: f.toDate.value, toTime: f.toTime.value, note: f.note.value });
+      emails.forEach(x => dropDayCache(x));
+      closeModal(); toast('Zapsáno: ' + r.count + (r.count === 1 ? ' pracovník' : r.count < 5 ? ' pracovníci' : ' pracovníků'));
+      if (done) done();
+    } catch (err) { fail(err); }
+  };
 }
 function teamFixCount() {
   let n = 0;
@@ -1932,7 +1984,18 @@ function teamName(u) { return '<span class="tnm"><b>' + esc(u.lastName || u.name
  * ================================================================ */
 VIEWS.absence = async function (el, p) {
   const year = (p && p.year) || ymNow().year;
-  const r = await call('absences', { year: year });
+  // vedoucí/admin může zobrazit (a rušit) absence jiného zaměstnance; volba se drží v S.absEmail
+  if (p && p.email !== undefined) S.absEmail = p.email;
+  else if (!p || (p.year === undefined)) S.absEmail = ''; // otevření z menu = vlastní absence
+  const meEmail = S.boot.user.email;
+  const who = isMgr() && S.absEmail && S.absEmail !== meEmail ? S.absEmail : '';
+  const users = isMgr() ? await ensureUsers() : [];
+  const r = await call('absences', who ? { year: year, email: who } : { year: year });
+  const whoU = who ? users.filter(u => u.email === who)[0] : null;
+  const coll = new Intl.Collator('cs', { sensitivity: 'base' });
+  const userSel = isMgr() ? '<select id="absu" title="Zobrazit absence zaměstnance"><option value="">Moje absence</option>' +
+    users.filter(u => u.active && u.email !== meEmail).slice().sort((a, b) => coll.compare(a.lastName || a.name, b.lastName || b.name) || coll.compare(a.firstName || '', b.firstName || ''))
+      .map(u => '<option value="' + esc(u.email) + '"' + (u.email === who ? ' selected' : '') + '>' + esc((u.lastName ? u.lastName + ' ' + (u.firstName || '') : u.name).trim()) + '</option>').join('') + '</select>' : '';
   S.boot.pending = r.pending.length; renderNav();
   const s = S.boot.settings, b = r.balance;
   const absRow = (a, actions) => '<tr><td class="rt">' + (actions === 'mgr' ? '<b>' + esc(a.name) + '</b><br>' : '') + esc(a.label) + '<span class="rbadge">' + badge(ABS_STATUS[a.status][0], ABS_STATUS[a.status][1]) + '</span></td><td class="num" data-label="Od">' + czDate(a.dateFrom) + '</td><td class="num" data-label="Do">' + czDate(a.dateTo) + '</td>' +
@@ -1941,12 +2004,13 @@ VIEWS.absence = async function (el, p) {
       : (a.status === 'CEKA' || (isMgr() && a.status === 'SCHVALENO') ? '<button class="btn sm" data-cn="' + a.id + '">Zrušit</button>' : '')) + '</td></tr>';
   const head = '<thead><tr><th>Typ</th><th>Od</th><th>Do</th><th>Prac. dní</th><th>Stav</th><th>Poznámka</th><th></th></tr></thead>';
   el.innerHTML = '<div class="row" style="margin-bottom:16px"><h1 style="margin:0">Absence ' + year + '</h1><div class="spacer"></div>' +
-    '<button class="btn icon" data-y="-1">' + icon('left') + '</button><button class="btn icon" data-y="1">' + icon('right') + '</button><button class="btn primary" id="na">Nová žádost</button></div>' +
+    userSel.replace('<select id="absu"', '<select id="absu" class="absu"') + '<button class="btn icon" data-y="-1">' + icon('left') + '</button><button class="btn icon" data-y="1">' + icon('right') + '</button><button class="btn primary" id="na">Nová žádost</button></div>' +
     '<div class="stats"><div class="stat"><div class="v">' + b.total + '</div><div class="l">Nárok dovolené (dny)</div></div><div class="stat"><div class="v">' + b.used + '</div><div class="l">Čerpáno</div></div>' +
     '<div class="stat"><div class="v">' + b.pending + '</div><div class="l">Čeká na schválení</div></div><div class="stat"><div class="v">' + b.left + '</div><div class="l">Zbývá</div></div></div>' +
     (isMgr() ? '<div class="card"><h2>Ke schválení</h2>' + (r.pending.length ? '<div class="tbl-wrap rwrap"><table class="rtbl">' + head + '<tbody>' + r.pending.map(a => absRow(a, 'mgr')).join('') + '</tbody></table></div>' : '<div class="muted">Nic nečeká na schválení.</div>') + '</div>' : '') +
-    '<h2>Moje absence</h2><div class="tbl-wrap rwrap"><table class="rtbl">' + head + '<tbody>' + (r.list.length ? r.list.map(a => absRow(a)).join('') : '<tr><td colspan="7" class="empty">Žádné absence</td></tr>') + '</tbody></table></div>';
+    '<h2>' + (whoU ? 'Absence – ' + esc(whoU.name) : 'Moje absence') + '</h2><div class="tbl-wrap rwrap"><table class="rtbl">' + head + '<tbody>' + (r.list.length ? r.list.map(a => absRow(a)).join('') : '<tr><td colspan="7" class="empty">Žádné absence</td></tr>') + '</tbody></table></div>';
   $$('[data-y]', el).forEach(x => x.onclick = () => VIEWS.absence(el, { year: year + (+x.dataset.y) }));
+  const su = $('#absu', el); if (su) su.onchange = () => VIEWS.absence(el, { year: year, email: su.value });
   $('#na', el).onclick = () => absenceForm(() => VIEWS.absence(el, { year: year }));
   $$('[data-ok],[data-no]', el).forEach(x => x.onclick = () => runBtn(x, async () => {
     await call('decideAbsence', { id: x.dataset.ok || x.dataset.no, approve: !!x.dataset.ok }); toast(x.dataset.ok ? 'Schváleno' : 'Zamítnuto'); VIEWS.absence(el, { year: year });
