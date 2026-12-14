@@ -522,7 +522,13 @@ tfoot td { font-weight: 650; background: var(--surface-2); }
 /* docházka týmu – řazení a skupiny podle projektu */
 .tsortbar { gap: 8px; }
 .seg.sm button { padding: 5px 11px; font-size: 13px; }
-tr.tgrp td { background: var(--surface-2); font-size: 13px; padding-top: 6px; padding-bottom: 6px; }
+tr.tgrp td { background: var(--surface-2); font-size: 13px; padding-top: 6px; padding-bottom: 6px; border-top: 1px solid var(--border); }
+tr.tgap td { height: 18px; padding: 0; background: var(--bg); border-bottom: none; }
+div.tgrp.tgsep { margin-top: 14px; }
+tr.gtint td { background: color-mix(in srgb, var(--gc) 18%, var(--surface)); }
+tr.tgrp.gtint td { background: color-mix(in srgb, var(--gc) 32%, var(--surface)); }
+tr.gtint.click:hover td { background: color-mix(in srgb, var(--gc) 26%, var(--surface)); }
+.tcard.gtint { background: color-mix(in srgb, var(--gc) 18%, var(--surface)); border-color: color-mix(in srgb, var(--gc) 55%, var(--border)); }
 .tgrp .pdot { margin-right: 6px; }
 div.tgrp { font-size: 14px; padding: 8px 2px 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* detail dne: zobrazeno z paměti / čeká na server */
@@ -1719,21 +1725,25 @@ function paintTeamDay(box, el, st, raw) {
     const p = gp[i], n = gp.filter(x => x === p).length;
     const lbl = p === null ? 'Bez odpracované doby' : '<b>' + esc(projLabel(p, true)) + '</b>' + (p ? ' <span class="muted">' + esc(projLabel(p)) + '</span>' : '');
     const inner = (p === null ? '' : pdot(p)) + lbl + ' <span class="muted">· ' + n + '</span>';
-    return tbl ? '<tr class="tgrp"><td colspan="9">' + inner + '</td></tr>' : '<div class="tgrp">' + inner + '</div>';
+    // mezi skupinami prázdná mezera (v tabulce samostatný řádek bez ohraničení)
+    const gs = p === null ? '' : ' style="--gc:' + projColor(p) + '"';
+    return tbl ? (i > 0 ? '<tr class="tgap"><td colspan="9"></td></tr>' : '') + '<tr class="tgrp' + (p === null ? '' : ' gtint') + '"' + gs + '><td colspan="9">' + inner + '</td></tr>' : '<div class="tgrp' + (i > 0 ? ' tgsep' : '') + '">' + inner + '</div>';
   };
+  // slabé podbarvení řádků/karet barvou projektu skupiny (končí uvozovkou třídy)
+  const gTint = i => bySort === 'proj' && gp[i] !== null ? ' gtint" style="--gc:' + projColor(gp[i]) + '"' : '"';
   box.innerHTML = (st.date === localDate() ? '<div class="stats tstats"><div class="stat"><div class="v">' + counts.IN + '</div><div class="l">V práci</div></div><div class="stat"><div class="v">' + counts.BREAK + '</div><div class="l">Na přestávce</div></div><div class="stat"><div class="v">' + counts.OUT + '</div><div class="l">Mimo práci</div></div><div class="stat"><div class="v">' + all.filter(r => r.day.absences.length).length + '</div><div class="l">Absence</div></div></div>' : '') +
     '<div class="row fixbar tsortbar"><span class="muted small">Řadit:</span><div class="seg sm"><button data-tsort="name" class="' + (bySort === 'name' ? 'on' : '') + '">Abecedně</button><button data-tsort="proj" class="' + (bySort === 'proj' ? 'on' : '') + '">Podle projektu</button></div><div class="spacer"></div>' +
     (isMgr() && list.length ? '<button class="btn sm" id="tfixon">Opravit časy</button>' : '') + '</div>' +
     '<div class="tcards">' + (list.length ? list.map((r, i) => {
       const c = r.day.calc, s = STATE[c.state], pr = Object.keys(c.projects);
-      return grpHead(i, false) + '<div class="tcard click" data-u="' + esc(r.user.email) + '"><div class="tc1">' + teamName(r.user) + (st.date === localDate() ? badge(s[0], s[1]) : '') + '</div>' +
+      return grpHead(i, false) + '<div class="tcard click' + gTint(i) + ' data-u="' + esc(r.user.email) + '"><div class="tc1">' + teamName(r.user) + (st.date === localDate() ? badge(s[0], s[1]) : '') + '</div>' +
         '<div class="tcg"><div><span>Příchod</span><b>' + (hm(c.firstIn) || '—') + '</b></div><div><span>Odchod</span><b>' + (hm(c.lastOut) || '—') + '</b></div><div><span>Přestávka</span><b>' + (c.breakMin ? dur(c.breakMin) : '—') + '</b></div><div><span>Práce</span><b>' + (c.netMin ? dur(c.netMin) : '—') + '</b></div></div>' +
         (pr.length || r.day.absences.length || r.day.flags.filter(f => f !== 'autoBreak').length ? '<div class="tc3">' + pr.map(p => '<span class="badge pbadge" style="--pc:' + projColor(p) + '">' + esc(projLabel(p, true)) + ' ' + dur(c.projects[p].min) + '</span>').join(' ') + ' ' + r.day.absences.map(a => badge(a.label, 'info')).join(' ') + ' ' + flagBadges(r.day.flags.filter(f => f !== 'autoBreak')) + '</div>' : '') + '</div>';
     }).join('') : '<div class="empty">Nikdo nemá odpracovanou dobu</div>') + '</div>' +
     '<div class="tbl-wrap ttbl"><table><thead><tr><th>Pracovník</th><th>Stav</th><th>Příchod</th><th>Odchod</th><th>Přestávka</th><th>Práce</th><th>Projekty</th><th>Absence</th><th></th></tr></thead><tbody>' +
     (list.length ? list.map((r, i) => {
       const c = r.day.calc, s = STATE[c.state];
-      return grpHead(i, true) + '<tr class="click" data-u="' + esc(r.user.email) + '"><td><b>' + esc(r.user.name) + '</b></td><td>' + (st.date === localDate() ? badge(s[0], s[1]) : '') + '</td>' +
+      return grpHead(i, true) + '<tr class="click' + gTint(i) + ' data-u="' + esc(r.user.email) + '"><td><b>' + esc(r.user.name) + '</b></td><td>' + (st.date === localDate() ? badge(s[0], s[1]) : '') + '</td>' +
         '<td class="num">' + hm(c.firstIn) + '</td><td class="num">' + hm(c.lastOut) + '</td><td class="num">' + (c.breakMin ? dur(c.breakMin) : '') + '</td><td class="num"><b>' + (c.netMin ? dur(c.netMin) : '') + '</b></td>' +
         '<td>' + Object.keys(c.projects).map(p => '<span class="badge pbadge" style="--pc:' + projColor(p) + '">' + esc(projLabel(p, true)) + ' ' + dur(c.projects[p].min) + '</span>').join(' ') + '</td>' +
         '<td>' + r.day.absences.map(a => badge(a.label, 'info')).join(' ') + '</td><td>' + flagBadges(r.day.flags.filter(f => f !== 'autoBreak')) + '</td></tr>';
