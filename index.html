@@ -1995,8 +1995,9 @@ VIEWS.projects = async function (el) {
     const col = p.color || PCOLORS.filter(c => usedC.indexOf(c) < 0)[0] || PCOLORS[0];
     const m = openModal(p.id ? 'Upravit projekt' : 'Nový projekt', '<form id="pf" class="grid2"><label class="f">Zkratka (zobrazuje se pracovníkům)<input name="code" required maxlength="20" value="' + esc(p.code) + '"></label>' +
       '<label class="f">Název projektu<input name="name" required maxlength="120" value="' + esc(p.name) + '"></label>' +
-      '<label class="f">Začátek (nabídne se u příchodu)<input name="start" type="time" value="' + esc(p.start) + '"></label>' +
-      '<label class="f">Konec (nabídne se u odchodu)<input name="end" type="time" value="' + esc(p.end) + '"></label>' +
+      '<label class="f">Začátek = pevné jádro od<input name="start" type="time" value="' + esc(p.start) + '"></label>' +
+      '<label class="f">Konec = pevné jádro do<input name="end" type="time" value="' + esc(p.end) + '"></label>' +
+      '<div class="muted small" style="grid-column:1/-1;margin-top:-4px">Podle začátku a konce se hlásí pozdní příchod a dřívější odchod u všech, kdo na projektu ten den pracují, a nabízejí se jako čas u příchodu/odchodu. Nevyplněné = platí jádro zaměstnance.</div>' +
       '<div class="f" style="grid-column:1/-1"><span>Barva projektu</span><div class="swatches">' + PCOLORS.map(c => '<label class="sw" style="--pc:' + c + '" title="' + c + (usedC.indexOf(c) >= 0 ? ' (už použitá)' : '') + '"><input type="radio" name="color" value="' + c + '"' + (c === col ? ' checked' : '') + '><i></i></label>').join('') + '</div></div>' +
       '<label style="grid-column:1/-1;display:flex;flex-wrap:nowrap;align-items:flex-start;gap:10px;cursor:pointer"><input type="checkbox" name="overnight"' + (p.overnight ? ' checked' : '') + ' style="margin-top:3px;flex:none"> <span style="min-width:0">Směna přes půlnoc<br><small class="muted">Směna o půlnoci nekončí (max. 32 h), čas se rozdělí do dnů a počítá se jedna přestávka za směnu. Pokud odchod do 32 h nepřijde, den se uzavře jako „chybí odchod“.</small></span></label>' +
       (p.id ? '<label class="row" style="grid-column:1/-1"><input type="checkbox" name="active"' + (p.active ? ' checked' : '') + '> Aktivní (nabízí se v seznamu)</label>' : '') +
@@ -2070,6 +2071,7 @@ function userForm(u, users, el) {
     '<label class="f">Nárok dovolené (dny/rok)<input name="vacationDays" type="number" step="0.5" min="0" value="' + u.vacationDays + '"' + dis + '></label>' +
     '<label class="f">Fond – hodin denně<input name="dailyHours" type="number" step="0.25" min="0" max="24" value="' + u.dailyHours + '"></label>' +
     '<div class="row"><label class="f" style="flex:1">Jádro od<input name="coreStart" type="time" value="' + esc(u.coreStart) + '"></label><label class="f" style="flex:1">Jádro do<input name="coreEnd" type="time" value="' + esc(u.coreEnd) + '"></label></div>' +
+    '<div class="muted small" style="margin-top:-6px">Platí, jen když projekt nemá nastavený začátek/konec (jinak se jádro bere z projektu).</div>' +
     (adm ? '<label class="f">ID karty / čipu<input name="cardId" value="' + esc(u.cardId) + '" placeholder="přiložte kartu ke čtečce"></label>' +
       '<label class="f">PIN pro terminál ' + (u.hasPin ? '(nastaven – vyplňte jen pro změnu)' : '') + '<input name="pin" inputmode="numeric" pattern="\\d{4,8}" placeholder="4–8 číslic"></label>' +
       '<label class="f">Heslo pro přihlášení ' + (isNew ? '(prázdné = vygeneruje se)' : '(vyplňte jen pro změnu)') + '<input name="password" type="text" minlength="8" autocomplete="off" placeholder="min. 8 znaků"></label>' +
