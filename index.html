@@ -2263,17 +2263,19 @@ VIEWS.projreport = async function (el, p) {
   show();
 };
 // data: { from, to, unit: 'day'|'month', cols: [{ key, label, sub, off }], projects: [{ id, total, colTotals, rows: [{ email, name, lastName, firstName, vals, total, days }], detail: [{ date, name, start, end, min, note }] }] }
+// součet hodin desetinně: 30:30 → 30,5
+function hdec(m) { return (Math.round((m || 0) / 60 * 100) / 100).toLocaleString('cs-CZ', { maximumFractionDigits: 2 }); }
 function renderProjReport(box, d, st) {
   if (!d.projects.length) { box.innerHTML = '<div class="card muted">V tomto období se na projektech nepracovalo.</div>'; return; }
   const sum = d.projects.reduce((a, x) => a + x.total, 0);
   const per = czDate(d.from) + ' – ' + czDate(d.to);
-  box.innerHTML = '<div class="muted small" style="margin:4px 2px 10px">' + per + ' · ' + d.projects.length + (d.projects.length === 1 ? ' projekt' : d.projects.length < 5 ? ' projekty' : ' projektů') + ' · celkem <b>' + dur(sum) + ' h</b></div>' +
+  box.innerHTML = '<div class="muted small" style="margin:4px 2px 10px">' + per + ' · ' + d.projects.length + (d.projects.length === 1 ? ' projekt' : d.projects.length < 5 ? ' projekty' : ' projektů') + ' · celkem <b>' + hdec(sum) + ' h</b></div>' +
     d.projects.map(pr => {
-      const head = '<div class="prhead" style="--gc:' + projColor(pr.id) + '">' + pdot(pr.id) + '<b>' + esc(projLabel(pr.id, true)) + '</b> <span class="muted prname">' + esc(projLabel(pr.id)) + '</span><div class="spacer"></div><span class="small muted">' + pr.rows.length + ' prac.</span><b class="prtot">' + dur(pr.total) + ' h</b></div>';
+      const head = '<div class="prhead" style="--gc:' + projColor(pr.id) + '">' + pdot(pr.id) + '<b>' + esc(projLabel(pr.id, true)) + '</b> <span class="muted prname">' + esc(projLabel(pr.id)) + '</span><div class="spacer"></div><span class="small muted">' + pr.rows.length + ' prac.</span><b class="prtot">' + hdec(pr.total) + ' h</b></div>';
       const tbl = '<div class="tbl-wrap ttbl prtbl"><table><thead><tr><th>Pracovník</th>' + d.cols.map(c => '<th class="num' + (c.off ? ' off' : '') + '">' + esc(c.label) + (c.sub ? '<div class="sub">' + esc(c.sub) + '</div>' : '') + '</th>').join('') + '<th class="num">Celkem</th></tr></thead><tbody>' +
-        pr.rows.map(r => '<tr><td class="nm"><b>' + esc(r.lastName || r.name) + '</b> ' + esc(r.lastName ? (r.firstName || '') : '') + '</td>' + d.cols.map(c => '<td class="num' + (c.off ? ' off' : '') + '">' + (r.vals[c.key] ? dur(r.vals[c.key]) : '') + '</td>').join('') + '<td class="num"><b>' + dur(r.total) + '</b></td></tr>').join('') +
-        '</tbody><tfoot><tr><td>Celkem</td>' + d.cols.map(c => '<td class="num' + (c.off ? ' off' : '') + '">' + (pr.colTotals[c.key] ? dur(pr.colTotals[c.key]) : '') + '</td>').join('') + '<td class="num">' + dur(pr.total) + '</td></tr></tfoot></table></div>';
-      const cards = '<div class="mcards prcards">' + pr.rows.map(r => '<div class="prcard"><div><b>' + esc(r.lastName || r.name) + '</b> ' + esc(r.lastName ? (r.firstName || '') : '') + '<div class="small muted">' + r.days + (r.days === 1 ? ' den' : r.days < 5 ? ' dny' : ' dní') + '</div></div><b>' + dur(r.total) + ' h</b></div>').join('') + '</div>';
+        pr.rows.map(r => '<tr><td class="nm"><b>' + esc(r.lastName || r.name) + '</b> ' + esc(r.lastName ? (r.firstName || '') : '') + '</td>' + d.cols.map(c => '<td class="num' + (c.off ? ' off' : '') + '">' + (r.vals[c.key] ? dur(r.vals[c.key]) : '') + '</td>').join('') + '<td class="num"><b>' + hdec(r.total) + '</b></td></tr>').join('') +
+        '</tbody><tfoot><tr><td>Celkem</td>' + d.cols.map(c => '<td class="num' + (c.off ? ' off' : '') + '">' + (pr.colTotals[c.key] ? hdec(pr.colTotals[c.key]) : '') + '</td>').join('') + '<td class="num">' + hdec(pr.total) + '</td></tr></tfoot></table></div>';
+      const cards = '<div class="mcards prcards">' + pr.rows.map(r => '<div class="prcard"><div><b>' + esc(r.lastName || r.name) + '</b> ' + esc(r.lastName ? (r.firstName || '') : '') + '<div class="small muted">' + r.days + (r.days === 1 ? ' den' : r.days < 5 ? ' dny' : ' dní') + '</div></div><b>' + hdec(r.total) + ' h</b></div>').join('') + '</div>';
       const det = st.detail && pr.detail && pr.detail.length ? '<details class="prdet"><summary>Detail po dnech (' + pr.detail.length + ')</summary><div class="tbl-wrap ttbl"><table><thead><tr><th>Datum</th><th>Pracovník</th><th>Od–do</th><th class="num">Hodiny</th><th>Poznámka</th></tr></thead><tbody>' +
         pr.detail.map(x => '<tr><td>' + DAYS_S[new Date(x.date + 'T12:00:00').getDay()] + ' ' + czDate(x.date) + '</td><td>' + esc(x.name) + '</td><td>' + hm(x.start) + '–' + hm(x.end) + '</td><td class="num">' + dur(x.min) + '</td><td class="small" style="white-space:normal">' + esc(x.note || '') + '</td></tr>').join('') + '</tbody></table></div></details>' : '';
       return '<div class="card prcard-wrap">' + head + tbl + cards + det + '</div>';
