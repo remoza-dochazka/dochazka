@@ -1291,6 +1291,7 @@ function renderDay(m, d, onChange) {
       : '<tr><td colspan="4" class="muted">Žádné záznamy</td></tr>') + '</tbody></table></div>' +
     geoHtml(d) +
     (projRows ? '<h2 style="margin-top:16px">Projekty</h2><div class="tbl-wrap"><table class="ctbl"><colgroup><col><col style="width:64px"><col style="width:64px"><col style="width:64px"></colgroup><thead><tr><th>Projekt</th><th>Začátek</th><th>Konec</th><th>Celkem</th></tr></thead><tbody>' + projRows + '</tbody></table></div>' : '') +
+    (d.canEdit && isMgr() ? '<div class="row" style="margin-top:14px"><button class="btn sm" type="button" id="dmulti">Vícedenní práce od tohoto dne…</button></div>' : '') +
     (d.canEdit ? '<div class="card" style="margin-top:16px;background:var(--surface-2)"><h2 id="eft">Přidat záznam</h2><form id="ef" class="grid2">' +
       '<label class="f">Čas<input name="time" type="time" required></label>' +
       '<label class="f">Událost<select name="type">' + Object.keys(s.eventTypes).map(k => '<option value="' + k + '">' + esc(s.eventTypes[k]) + '</option>').join('') + '</select></label>' +
@@ -1303,6 +1304,8 @@ function renderDay(m, d, onChange) {
       (h.before ? '<span class="muted">' + esc(evText(h.before)) + '</span>' + (h.after ? ' → ' : '') : '') + (h.after ? esc(evText(h.after)) : '') + '</div>').join('') : '<div class="muted small">Žádné změny.</div>') + '</details>';
 
   bindGeo(m, d);
+  const dmb = $('#dmulti', m);
+  if (dmb) dmb.onclick = () => { closeModal(); multiDayForm(d.date, () => { dropDayCache(d.user.email); if (onChange) onChange(); }, [d.user.email]).catch(fail); };
   $$('[data-bs]', m).forEach(b => b.onclick = async () => {
     if (b.classList.contains('on') || $('.bseg .busy', m)) return;
     b.classList.add('busy'); b.disabled = true; b.innerHTML = '<span class="bspin"></span>';
@@ -1685,8 +1688,16 @@ VIEWS.team = async function (el, p) {
     '<div class="seg"><button data-m="day" class="' + (st.mode === 'day' ? 'on' : '') + '">Den</button><button data-m="month" class="' + (st.mode === 'month' ? 'on' : '') + '">Měsíc</button></div>' +
     (st.mode === 'day' ? '<div class="row dnav"><button class="btn" data-dn="-1">‹<span class="hide-m"> Předchozí den</span></button><input type="date" id="td" value="' + st.date + '"><button class="btn" data-dn="1"><span class="hide-m">Další den </span>›</button>' + (st.date !== localDate() ? '<button class="btn" data-dn="0">Dnes</button>' : '') + '</div>' : monthNav(st.year, st.month, 'tm')) +
     '<select id="tu"><option value="ALL">Všichni aktivní pracovníci</option>' + users.filter(u => u.active).map(u => '<option value="' + esc(u.email) + '"' + (st.email === u.email ? ' selected' : '') + '>' + esc(u.name) + '</option>').join('') + '</select>' +
+    (isMgr() ? '<button class="btn" id="tmulti">Vícedenní práce</button>' : '') +
     '</div></div><div id="tbox"></div>';
   $$('[data-m]', el).forEach(b => b.onclick = () => VIEWS.team(el, { mode: b.dataset.m }));
+  const mb = $('#tmulti', el);
+  if (mb) mb.onclick = () => {
+    // výchozí den: v režimu Den vybraný den, v režimu Měsíc dnešek (je-li v zobrazeném měsíci), jinak 1. den měsíce
+    const ym = st.year + '-' + String(st.month).padStart(2, '0');
+    const d0 = st.mode === 'day' ? st.date : (localDate().slice(0, 7) === ym ? localDate() : ym + '-01');
+    multiDayForm(d0, () => VIEWS.team(el, {}), st.email !== 'ALL' ? [st.email] : []).catch(fail);
+  };
   $('#tu', el).onchange = e => VIEWS.team(el, { email: e.target.value });
   if (st.mode === 'day') {
     $('#td', el).onchange = e => VIEWS.team(el, { date: e.target.value });
@@ -1748,7 +1759,7 @@ function paintTeamDay(box, el, st, raw) {
   box.innerHTML = (st.date === localDate() ? '<div class="stats tstats"><div class="stat"><div class="v">' + counts.IN + '</div><div class="l">V práci</div></div><div class="stat"><div class="v">' + counts.BREAK + '</div><div class="l">Na přestávce</div></div><div class="stat"><div class="v">' + counts.OUT + '</div><div class="l">Mimo práci</div></div><div class="stat"><div class="v">' + all.filter(r => r.day.absences.length).length + '</div><div class="l">Absence</div></div></div>' : '') +
     '<div class="row fixbar tsortbar"><span class="muted small">Řadit:</span><div class="seg sm"><button data-tsort="name" class="' + (bySort === 'name' ? 'on' : '') + '">Abecedně</button><button data-tsort="proj" class="' + (bySort === 'proj' ? 'on' : '') + '">Podle projektu</button></div><div class="spacer"></div>' +
     (isMgr() && list.length ? '<button class="btn sm" id="tfixon">Opravit časy</button>' : '') +
-    (isMgr() ? '<button class="btn sm" id="tmulti">Vícedenní práce</button>' : '') + '</div>' +
+'</div>' +
     '<div class="tcards">' + (list.length ? list.map((r, i) => {
       const c = r.day.calc, s = STATE[c.state], pr = Object.keys(c.projects);
       return grpHead(i, false) + '<div class="tcard click' + gTint(i) + ' data-u="' + esc(r.user.email) + '"><div class="tc1">' + teamName(r.user) + (st.date === localDate() ? badge(s[0], s[1]) : '') + '</div>' +
@@ -1774,7 +1785,6 @@ function paintTeamDay(box, el, st, raw) {
   };
   $$('[data-u]', box).forEach(tr => tr.onclick = () => openDay(tr.dataset.u, st.date, patched(tr.dataset.u)));
   hoverPrefetch($$('[data-u]', box), n => [n.dataset.u, st.date]);
-  const mb = $('#tmulti', box); if (mb) mb.onclick = () => multiDayForm(st.date, () => VIEWS.team(el, {})).catch(fail);
   const fx = $('#tfixon', box); if (fx) fx.onclick = () => startTeamFix(box, el, st, list.map(r => r.user.email)).catch(fail);
 }
 
@@ -1800,7 +1810,8 @@ async function startTeamFix(box, el, st, emails) {
   } catch (err) { S.teamFix = null; S.fixEdits = {}; S.fixProj = {}; fail(err); VIEWS.team(el, {}); }
 }
 /* vícedenní práce: jeden příchod a odchod až o několik dní později (max 7 dní), pro více pracovníků najednou */
-async function multiDayForm(date, done) {
+async function multiDayForm(date, done, pre) {
+  pre = pre || [];
   const users = await ensureUsers();
   const coll = new Intl.Collator('cs', { sensitivity: 'base' });
   const list = users.filter(u => u.active).slice().sort((a, b) => coll.compare(a.lastName || a.name, b.lastName || b.name) || coll.compare(a.firstName || '', b.firstName || ''));
@@ -1808,7 +1819,7 @@ async function multiDayForm(date, done) {
   const to = plus(date, 2) > localDate() ? localDate() : plus(date, 2);
   const m = openModal('Vícedenní práce', '<form id="mdf" class="grid2">' +
     '<div class="f" style="grid-column:1/-1"><span>Pracovníci <a class="small" id="mdall" style="margin-left:8px;cursor:pointer">vybrat všechny</a></span><div class="mdusers">' +
-    list.map(u => '<label class="mdu"><input type="checkbox" name="u" value="' + esc(u.email) + '"> <span><b>' + esc(u.lastName || u.name) + '</b>' + (u.lastName ? ' ' + esc(u.firstName || '') : '') + '</span></label>').join('') + '</div></div>' +
+    list.map(u => '<label class="mdu"><input type="checkbox" name="u" value="' + esc(u.email) + '"' + (pre.indexOf(u.email) >= 0 ? ' checked' : '') + '> <span><b>' + esc(u.lastName || u.name) + '</b>' + (u.lastName ? ' ' + esc(u.firstName || '') : '') + '</span></label>').join('') + '</div></div>' +
     '<label class="f" style="grid-column:1/-1">Projekt<select name="projectId"><option value="">Bez projektu</option>' + S.boot.projects.map(p => '<option value="' + esc(p.id) + '">' + esc(p.code + ' – ' + p.name) + '</option>').join('') + '</select></label>' +
     '<div class="mdtimes" style="grid-column:1/-1"><label class="f">Příchod – den<input name="fromDate" type="date" required value="' + date + '"></label><label class="f">Příchod – čas<input name="fromTime" type="time" required></label>' +
     '<label class="f">Odchod – den<input name="toDate" type="date" required value="' + to + '"></label><label class="f">Odchod – čas<input name="toTime" type="time" required></label></div>' +
