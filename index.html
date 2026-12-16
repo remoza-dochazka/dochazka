@@ -522,6 +522,7 @@ tfoot td { font-weight: 650; background: var(--surface-2); }
 /* docházka týmu – řazení a skupiny podle projektu */
 .tsortbar { gap: 8px; }
 .absu { max-width: 230px; }
+.exptabs { margin: 0 0 14px; }
 /* výkaz projektů */
 .prctl { align-items: flex-end; }
 .prctl .f { margin: 0; }
@@ -950,7 +951,6 @@ function navItems() {
     items.push({ sec: 'Vedoucí' },
       { id: 'team', label: 'Docházka týmu', icon: 'table' },
       { id: 'projects', label: 'Projekty', icon: 'folder' },
-      { id: 'projreport', label: 'Výkaz projektů', icon: 'table' },
       { id: 'users', label: 'Zaměstnanci', icon: 'users' });
   }
   if (isMgr()) items.push({ id: 'export', label: 'Exporty', icon: 'download' });
@@ -1014,7 +1014,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return; // při návratu do aplikace rovnou obnov aktuální pohled
   const el = $('#main');
-  if (S.view === 'home') { S.hcAt = 0; S.hcFresh = false; call('today').then(t => { if (S.view === 'home') { setToday(t); renderHome(el); } }).catch(() => {}); }
+  if (S.view === 'home') { const sq = S.viewSeq; S.hcAt = 0; S.hcFresh = false; call('today').then(t => { setToday(t); if (S.view === 'home' && S.viewSeq === sq) renderHome(el); }).catch(() => {}); }
   else if (S.view === 'team') { const st = S.teamState; if (st && st.mode === 'day' && st.date === localDate()) { const box = $('#tbox', el); if (box) call('dayAll', { date: st.date }).then(raw => { if (S.view === 'team' && document.body.contains(box)) paintTeamDay(box, el, st, raw); }).catch(() => {}); } }
 });
 
@@ -1100,7 +1100,12 @@ VIEWS.home = async function (el) {
     c.textContent = pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
     const tc = $('#tclk'); if (tc) tc.textContent = c.textContent;
     if (d.getSeconds() === 0) updateRing();
-    if (Date.now() - S.fetchedAt > 5 * 60000) call('today').then(t => { setToday(t); renderHome(el); }).catch(() => {});
+    // starší data než 5 min → dotáhnout (jen jeden požadavek naráz); vykreslit jen pokud je uživatel pořád na domovské stránce
+    if (Date.now() - S.fetchedAt > 5 * 60000 && !S.todayLoading) {
+      S.todayLoading = true; const sq = S.viewSeq;
+      call('today').then(t => { setToday(t); if (S.view === 'home' && S.viewSeq === sq && document.body.contains(el)) renderHome(el); })
+        .catch(() => {}).then(() => { S.todayLoading = false; });
+    }
     if (isMgr() && $('#hstats') && Date.now() - (S.hcAt || 0) > 30000) {
       S.hcAt = Date.now();
       callNet('dayAll', { date: localDate() }).then(l => { S.hc = teamCounts(l); S.hcFresh = true; const h = $('#hstats'); if (h) h.innerHTML = teamTiles(S.hc); }).catch(() => { S.hcAt = 0; });
@@ -1236,8 +1241,8 @@ async function doPunch(type, pid, el) {
     setToday(t);
     if (pid !== null) S.lastProject = pid;
     toast(S.boot.settings.eventTypes[type] + ' ' + (t.punchTime || t.time) + (type === 'IN' ? ' · ' + projLabel(pid) : ''));
-    if (S.view === 'home') renderHome(el);
-  } catch (e) { S.punching = false; S.today = prev; S.fetchedAt = prevAt; if (S.view === 'home') renderHome(el); fail(e); }
+    if (S.view === 'home' && document.body.contains(el)) renderHome(el);
+  } catch (e) { S.punching = false; S.today = prev; S.fetchedAt = prevAt; if (S.view === 'home' && document.body.contains(el)) renderHome(el); fail(e); }
 }
 function pickProject(title, cb, current) {
   const list = S.boot.projects;
@@ -2225,9 +2230,11 @@ function showPassword(email, pw) {
 /* Výkaz projektů: kdo kolik odpracoval na projektu za měsíc / rok / období (zobrazení + export) */
 VIEWS.projreport = async function (el, p) {
   const ym = ymNow();
+  const emb = !!(p && p.embedded);
   const st = S.prState = Object.assign({ kind: 'month', year: ym.year, month: ym.month, from: localDate().slice(0, 8) + '01', to: localDate(), project: '', detail: false }, S.prState || {}, p || {});
+  delete st.embedded;
   const projs = (S.boot.projectNames || S.boot.projects || []).slice().sort((a, b) => (a.code || '').localeCompare(b.code || '', 'cs'));
-  el.innerHTML = '<h1>Výkaz projektů</h1><div class="card"><div class="row prctl">' +
+  el.innerHTML = (emb ? '' : '<h1>Výkaz projektů</h1>') + '<div class="card"><div class="row prctl">' +
     '<label class="f">Projekt<select id="prp"><option value="">Všechny projekty</option>' + projs.map(x => '<option value="' + esc(x.id) + '"' + (st.project === x.id ? ' selected' : '') + '>' + esc(x.code + ' – ' + x.name) + '</option>').join('') + '</select></label>' +
     '<div class="f"><span>Období</span><div class="seg"><button data-k="month" class="' + (st.kind === 'month' ? 'on' : '') + '">Měsíc</button><button data-k="year" class="' + (st.kind === 'year' ? 'on' : '') + '">Rok</button><button data-k="range" class="' + (st.kind === 'range' ? 'on' : '') + '">Od–do</button></div></div>' +
     (st.kind === 'month' ? '<label class="f">Měsíc<input type="month" id="prm" value="' + ymStr(st.year, st.month) + '"></label>' :
@@ -2245,7 +2252,7 @@ VIEWS.projreport = async function (el, p) {
   };
   const args = o => o.kind === 'month' ? { from: ymStr(o.year, o.month) + '-01', to: ymStr(o.year, o.month) + '-' + String(new Date(o.year, o.month, 0).getDate()).padStart(2, '0') }
     : o.kind === 'year' ? { from: o.year + '-01-01', to: o.year + '-12-31' } : { from: o.from, to: o.to };
-  $$('[data-k]', el).forEach(b => b.onclick = () => VIEWS.projreport(el, Object.assign(read(), { kind: b.dataset.k })));
+  $$('[data-k]', el).forEach(b => b.onclick = () => VIEWS.projreport(el, Object.assign(read(), { kind: b.dataset.k, embedded: emb })));
   const box = $('#prbox', el);
   const show = async () => {
     Object.assign(st, read());
@@ -2282,11 +2289,17 @@ function renderProjReport(box, d, st) {
     }).join('');
 }
 
-VIEWS.export = async function (el) {
+VIEWS.export = async function (root, p) {
+  // Exporty = všechny výkazy na jednom místě: záložky Docházka zaměstnanců / Výkaz projektů
+  const tab = S.expTab = (p && p.tab) || S.expTab || 'att';
+  root.innerHTML = '<h1>Exporty</h1><div class="seg exptabs"><button data-et="att" class="' + (tab === 'att' ? 'on' : '') + '">Docházka zaměstnanců</button><button data-et="proj" class="' + (tab === 'proj' ? 'on' : '') + '">Výkaz projektů</button></div><div id="expbox"></div>';
+  $$('[data-et]', root).forEach(b => b.onclick = () => { if (b.dataset.et !== S.expTab) VIEWS.export(root, { tab: b.dataset.et }).catch(fail); });
+  const el = $('#expbox', root);
+  if (tab === 'proj') return VIEWS.projreport(el, { embedded: true });
   const users = isMgr() ? await ensureUsers() : [];
   const ym = ymNow();
   let y = ym.year, m = ym.month - 1; if (m < 1) { m = 12; y--; } // výchozí: minulý měsíc
-  el.innerHTML = '<h1>Exporty</h1><div class="card"><div class="grid2">' +
+  el.innerHTML = '<div class="card"><h2 style="margin-top:0">Měsíční výkaz docházky</h2><div class="grid2">' +
     '<label class="f">Měsíc<input type="month" id="em" value="' + ymStr(y, m) + '"></label>' +
     '<label class="f">Pracovník<select id="eu"><option value="ME">Já (' + esc(S.boot.user.name) + ')</option>' +
     (isMgr() ? '<option value="ALL">Všichni aktivní (každý na vlastním listu)</option>' + users.filter(u => u.active && u.email !== S.boot.user.email).map(u => '<option value="' + esc(u.email) + '">' + esc(u.name) + '</option>').join('') : '') + '</select></label></div>' +
