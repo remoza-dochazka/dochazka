@@ -1332,7 +1332,7 @@ function renderDay(m, d, onChange) {
     (projRows ? '<h2 style="margin-top:16px">Projekty</h2><div class="tbl-wrap"><table class="ctbl"><colgroup><col><col style="width:64px"><col style="width:64px"><col style="width:64px"></colgroup><thead><tr><th>Projekt</th><th>Začátek</th><th>Konec</th><th>Celkem</th></tr></thead><tbody>' + projRows + '</tbody></table></div>' : '') +
     (d.canEdit && isMgr() ? '<div class="row" style="margin-top:14px"><button class="btn sm" type="button" id="dmulti">Vícedenní práce od tohoto dne…</button></div>' : '') +
     (d.canEdit ? '<div class="card" style="margin-top:16px;background:var(--surface-2)"><h2 id="eft">Přidat záznam</h2><form id="ef" class="grid2">' +
-      '<label class="f">Čas<input name="time" type="time" required></label>' +
+      '<div class="f"><span style="display:block;font-size:13px;color:var(--muted);margin-bottom:4px">Čas</span><div class="row" style="gap:10px;align-items:center;flex-wrap:nowrap"><input name="time" type="time" required style="flex:1;min-width:0"><label class="small" id="efmid" style="white-space:nowrap;display:none"><input type="checkbox" name="mid"> 24:00</label></div></div>' +
       '<label class="f">Událost<select name="type">' + Object.keys(s.eventTypes).map(k => '<option value="' + k + '">' + esc(s.eventTypes[k]) + '</option>').join('') + '</select></label>' +
       '<label class="f" id="efp">Projekt<select name="projectId"><option value="">Bez projektu</option>' + S.boot.projects.map(p => '<option value="' + esc(p.id) + '">' + esc(p.code + ' – ' + p.name) + '</option>').join('') + '</select></label>' +
       '<label class="f">Poznámka / důvod opravy<input name="note" maxlength="200"></label>' +
@@ -1353,12 +1353,15 @@ function renderDay(m, d, onChange) {
   });
   const f = $('#ef', m);
   if (f) {
-    const syncType = () => { $('#efp', m).style.display = f.type.value === 'IN' ? '' : 'none'; };
+    // odchod o půlnoci: „24:00“ (pole typu time 24:00 neumí, proto zaškrtnutí)
+    const syncMid = () => { const on = f.type.value === 'OUT' && f.mid.checked; f.time.disabled = on; f.time.required = !on; if (on) f.time.value = ''; };
+    const syncType = () => { $('#efp', m).style.display = f.type.value === 'IN' ? '' : 'none'; $('#efmid', m).style.display = f.type.value === 'OUT' ? '' : 'none'; if (f.type.value !== 'OUT') f.mid.checked = false; syncMid(); };
+    f.mid.onchange = syncMid;
     let touched = false;
     const defTime = () => {
       // nový záznam má čas prázdný (uživatel ho musí vyplnit), ať formulář nevypadá jako existující pípnutí;
       // čas se předvyplní jen když vybraný projekt má nastavený svůj začátek/konec
-      if (touched || f.id.value) return;
+      if (touched || f.id.value || f.mid.checked) return;
       const ins = d.events.filter(e => e.type === 'IN');
       const lastP = ins.length ? projById(ins[ins.length - 1].projectId) : null;
       const selP = projById(f.projectId.value);
@@ -1373,7 +1376,7 @@ function renderDay(m, d, onChange) {
     f.onsubmit = async e => {
       e.preventDefault();
       const b = $('button[type=submit]', f); b.disabled = true;
-      const a = { id: f.id.value, email: d.user.email, date: d.date, time: f.time.value, type: f.type.value, projectId: f.type.value === 'IN' ? f.projectId.value : '', note: f.note.value };
+      const a = { id: f.id.value, email: d.user.email, date: d.date, time: f.type.value === 'OUT' && f.mid.checked ? '24:00' : f.time.value, type: f.type.value, projectId: f.type.value === 'IN' ? f.projectId.value : '', note: f.note.value };
       // záznam se v seznamu ukáže hned, souhrny se dopočítají po odpovědi serveru
       renderDay(m, dayOptimistic(d, x => {
         const ev = a.id ? x.events.filter(e => e.id === a.id)[0] : null;
@@ -1389,7 +1392,7 @@ function renderDay(m, d, onChange) {
     };
     $$('[data-ed]', m).forEach(b => b.onclick = () => {
       const ev = d.events.filter(x => x.id === b.dataset.ed)[0];
-      f.id.value = ev.id; f.time.value = ev.time; f.type.value = ev.type; f.projectId.value = ev.projectId || ''; f.note.value = ev.note || '';
+      f.id.value = ev.id; f.mid.checked = ev.time === '24:00'; f.time.value = ev.time === '24:00' ? '' : ev.time; f.type.value = ev.type; f.projectId.value = ev.projectId || ''; f.note.value = ev.note || '';
       $('#eft', m).textContent = 'Upravit záznam ' + ev.time; $('#efc', m).style.display = ''; syncType();
       f.scrollIntoView({ behavior: 'smooth' });
     });
@@ -1510,7 +1513,7 @@ function monthTable(md) {
     const canInline = editable && d.events.length;
     const eplist = d.events.map(ev =>
       '<label class="epr"><span class="epl"><span class="dot ' + ev.type + '"></span>' + esc(evShort(ev.type)) + '</span>' +
-      '<input type="time" class="tin live t-' + ev.type + '" data-ev="' + ev.id + '" data-date="' + d.date + '" value="' + esc(ev.time) + '">' +
+      (ev.time === '24:00' ? t24() : '<input type="time" class="tin live t-' + ev.type + '" data-ev="' + ev.id + '" data-date="' + d.date + '" value="' + esc(ev.time) + '">') +
       (ev.type === 'IN' ? projSelect(ev, true, d.date) : '') +
       '</label>').join('');
     const grid = '<div class="tcg"><div><span>Příchod</span><b>' + (hm(c.firstIn) || '—') + '</b></div><div><span>Odchod</span><b>' + out + '</b></div><div><span>Přestávka</span><b>' + (c.breakMin ? dur(c.breakMin) : '—') + '</b></div><div><span>Práce</span><b>' + (c.netMin ? dur(c.netMin) : '—') + '</b></div></div>';
@@ -1616,7 +1619,9 @@ function bindInlineTimes(box, md, email, y, m) {
 }
 
 // hromadný režim: celý měsíc jako editovatelný seznam časů, uložení jedním požadavkem
+function t24() { return '<b class="t24" title="Půlnoc – změnit lze v detailu dne">24:00</b>'; }
 function fixInput(ev) {
+  if (ev.time === '24:00') return t24();
   const cur = (S.fixEdits && S.fixEdits[ev.id] !== undefined) ? S.fixEdits[ev.id] : ev.time;
   return '<input type="time" class="tin fix t-' + ev.type + (cur !== ev.time ? ' dirty' : '') + '" data-ev="' + ev.id + '" data-orig="' + esc(ev.time) + '" value="' + esc(cur) + '">';
 }
@@ -1861,17 +1866,22 @@ async function multiDayForm(date, done, pre) {
     list.map(u => '<label class="mdu"><input type="checkbox" name="u" value="' + esc(u.email) + '"' + (pre.indexOf(u.email) >= 0 ? ' checked' : '') + '> <span><b>' + esc(u.lastName || u.name) + '</b>' + (u.lastName ? ' ' + esc(u.firstName || '') : '') + '</span></label>').join('') + '</div></div>' +
     '<label class="f" style="grid-column:1/-1">Projekt<select name="projectId"><option value="">Bez projektu</option>' + S.boot.projects.map(p => '<option value="' + esc(p.id) + '">' + esc(p.code + ' – ' + p.name) + '</option>').join('') + '</select></label>' +
     '<div class="mdtimes" style="grid-column:1/-1"><label class="f">Příchod – den<input name="fromDate" type="date" required value="' + date + '"></label><label class="f">Příchod – čas<input name="fromTime" type="time" required></label>' +
-    '<label class="f">Odchod – den<input name="toDate" type="date" required value="' + to + '"></label><label class="f">Odchod – čas<input name="toTime" type="time" required></label></div>' +
+    '<label class="f">Odchod – den<input name="toDate" type="date" required value="' + to + '"></label><div class="f"><span style="display:block;font-size:13px;color:var(--muted);margin-bottom:4px">Odchod – čas</span><div class="row" style="gap:10px;align-items:center;flex-wrap:nowrap"><input name="toTime" type="time" required style="flex:1;min-width:0"><label class="small" style="white-space:nowrap"><input type="checkbox" name="mid"> 24:00</label></div></div></div>' +
     '<label class="f" style="grid-column:1/-1">Poznámka<input name="note" maxlength="200"></label>' +
-    '<div class="muted small" style="grid-column:1/-1">Zapíše se jeden příchod a jeden odchod; práce běží nepřetržitě a čas se rozdělí do jednotlivých dnů. Nejvýš 7 dní. Přestávka se počítá jednou za celou práci podle nastavení (lze změnit v detailu dne). Pracovník v tom období nesmí mít jiné záznamy.</div>' +
+    '<div class="muted small" style="grid-column:1/-1">Zapíše se jeden příchod a jeden odchod; práce běží nepřetržitě a čas se rozdělí do jednotlivých dnů. Nejvýš 7 dní. Přestávka se počítá jednou za celou práci podle nastavení (lze změnit v detailu dne). Pracovník v tom období nesmí mít jiné záznamy – jinak zaškrtni smazání níže.</div>' +
+    '<label class="small" style="grid-column:1/-1;display:flex;gap:8px;align-items:flex-start"><input type="checkbox" name="replace" style="margin-top:2px"> <span><b>Smazat dosavadní záznamy</b> vybraných pracovníků ve dnech od–do (všechny příchody, odchody a přestávky) a nahradit je touto prací</span></label>' +
     '<div id="mdsum" class="small" style="grid-column:1/-1"></div>' +
     '<div class="row" style="grid-column:1/-1"><button class="btn primary" type="submit">Zapsat</button><button class="btn" type="button" data-close>Zavřít</button></div></form>', true);
   const f = $('#mdf', m);
+  const toT = () => f.mid.checked ? '24:00' : f.toTime.value;
+  f.mid.onchange = () => { f.toTime.disabled = f.mid.checked; f.toTime.required = !f.mid.checked; if (f.mid.checked) f.toTime.value = ''; };
   const sync = () => {
     const sel = $$('input[name=u]:checked', f).length;
     let txt = 'Vybráno pracovníků: ' + sel;
-    if (f.fromDate.value && f.fromTime.value && f.toDate.value && f.toTime.value) {
-      const a = new Date(f.fromDate.value + 'T' + f.fromTime.value), b = new Date(f.toDate.value + 'T' + f.toTime.value), h = (b - a) / 36e5;
+    const tt = toT();
+    if (f.fromDate.value && f.fromTime.value && f.toDate.value && tt) {
+      const ms = (dd, t) => new Date(dd + 'T00:00:00').getTime() + (+t.slice(0, 2) * 60 + +t.slice(3)) * 6e4;
+      const h = (ms(f.toDate.value, tt) - ms(f.fromDate.value, f.fromTime.value)) / 36e5;
       txt += h > 0 ? ' · délka ' + Math.floor(h) + ' h' + (Math.round((h % 1) * 60) ? ' ' + Math.round((h % 1) * 60) + ' min' : '') : ' · <span style="color:var(--bad)">odchod musí být po příchodu</span>';
     }
     $('#mdsum', m).innerHTML = txt;
@@ -1883,10 +1893,12 @@ async function multiDayForm(date, done, pre) {
     e.preventDefault();
     const emails = $$('input[name=u]:checked', f).map(x => x.value);
     if (!emails.length) return fail(new Error('Vyberte pracovníky.'));
+    const repl = f.replace.checked;
+    if (repl && !await askConfirm('Smazat dosavadní záznamy?', '<div>Vybraným pracovníkům (' + emails.length + ') se smažou <b>všechny záznamy</b> ve dnech <b>' + czDate(f.fromDate.value) + ' – ' + czDate(f.toDate.value) + '</b> a zapíše se místo nich tato vícedenní práce.</div><div class="small muted" style="margin-top:6px">Smazání je vidět v historii změn.</div>', 'Smazat a zapsat', true)) return;
     try {
-      const r = await call('saveMultiDay', { emails: emails, projectId: f.projectId.value, fromDate: f.fromDate.value, fromTime: f.fromTime.value, toDate: f.toDate.value, toTime: f.toTime.value, note: f.note.value });
+      const r = await call('saveMultiDay', { emails: emails, projectId: f.projectId.value, fromDate: f.fromDate.value, fromTime: f.fromTime.value, toDate: f.toDate.value, toTime: toT(), note: f.note.value, replace: repl });
       emails.forEach(x => dropDayCache(x));
-      closeModal(); toast('Zapsáno: ' + r.count + (r.count === 1 ? ' pracovník' : r.count < 5 ? ' pracovníci' : ' pracovníků'));
+      closeModal(); toast('Zapsáno: ' + r.count + (r.count === 1 ? ' pracovník' : r.count < 5 ? ' pracovníci' : ' pracovníků') + (r.deleted ? ' · smazáno záznamů: ' + r.deleted : ''));
       if (done) done();
     } catch (err) { fail(err); }
   };
