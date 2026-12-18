@@ -138,6 +138,16 @@ input, select, textarea { background: var(--surface); border: 1px solid var(--bo
   padding: 8px 10px; min-width: 0; }
 input:focus, select:focus, textarea:focus { outline: 2px solid var(--primary); outline-offset: -1px; }
 input[type=checkbox] { width: 18px; height: 18px; }
+.tpick { display: inline-flex; align-items: center; gap: 4px; max-width: none !important; padding: 0 !important; border: 0 !important; background: none !important; box-shadow: none !important; }
+label.f > .tpick, .f > .tpick { display: flex; }
+.tpick select { color: var(--text); padding: 7px 6px; min-width: 56px; flex: 1 1 0; font-variant-numeric: tabular-nums; text-align: center; }
+.tpick .tpsep { color: var(--muted); font-weight: 600; }
+.tpick.t-IN select { border-color: #1a9e5c; }
+.tpick.t-OUT select { border-color: var(--bad); }
+.tpick.t-BREAK_START select, .tpick.t-BREAK_END select { border-color: #8a5a2b; }
+.tpick.dirty select { box-shadow: inset 0 0 0 2px var(--primary); background: color-mix(in srgb, var(--primary) 12%, var(--surface)); }
+.tpick.saving { opacity: .55; }
+.fixtbl .tpick select { height: 28px; padding: 2px 4px; font-size: 13px; border-radius: 6px; min-width: 48px; }
 .badge { display: inline-block; padding: 2px 8px; border-radius: 99px; font-size: 12px; font-weight: 600;
   background: var(--surface-2); border: 1px solid var(--border); }
 .badge.ok { background: var(--ok-bg); color: var(--ok); border-color: transparent; }
@@ -783,6 +793,42 @@ function esc(s) { return String(s === undefined || s === null ? '' : s).replace(
 function $(sel, root) { return (root || document).querySelector(sel); }
 function $$(sel, root) { return Array.from((root || document).querySelectorAll(sel)); }
 function pad(n) { return (n < 10 ? '0' : '') + n; }
+/* Výběr času: místo <input type="time"> dva rozbalovací seznamy – hodiny 0–24 a minuty 00/15/30/45.
+   Každé input[type=time] v aplikaci se automaticky převede: původní pole zůstane jako skryté (stejné jméno, třídy,
+   data-*, události input/change), takže zbytek kódu s ním pracuje beze změny. 24 = půlnoc (24:00, jen minuty 00). */
+const TP_NAT = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+function tpUpgrade(inp) {
+  if (inp.__tp) return; inp.__tp = true;
+  const req = inp.required;
+  inp.type = 'hidden'; inp.required = false;
+  const w = document.createElement('span'), h = document.createElement('select'), mm = document.createElement('select'), sep = document.createElement('span');
+  h.className = 'tph'; mm.className = 'tpm'; sep.className = 'tpsep'; sep.textContent = ':';
+  h.required = req; h.setAttribute('aria-label', 'Hodiny'); mm.setAttribute('aria-label', 'Minuty');
+  h.innerHTML = '<option value="">––</option>' + Array.from({ length: 25 }, (_, i) => '<option value="' + pad(i) + '">' + i + '</option>').join('');
+  const fillM = x => {
+    const l = ['00', '15', '30', '45']; if (x && l.indexOf(x) < 0) { l.push(x); l.sort(); }
+    if (mm.__l !== l.join()) { mm.innerHTML = l.map(v => '<option value="' + v + '">' + v + '</option>').join(''); mm.__l = l.join(); }
+  };
+  const look = () => { w.className = 'tpick ' + inp.className; h.disabled = inp.disabled; mm.disabled = inp.disabled || h.value === '24'; };
+  const show = v => {
+    const ok = /^\d\d:\d\d$/.test(v || ''), hh = ok ? v.slice(0, 2) : '', m2 = ok ? v.slice(3) : '00';
+    fillM(m2); h.value = hh; mm.value = hh === '24' ? '00' : m2; look();
+  };
+  Object.defineProperty(inp, 'value', { configurable: true, get() { return TP_NAT.get.call(inp); }, set(v) { TP_NAT.set.call(inp, v); show(v); } });
+  const fire = () => {
+    const hh = h.value; if (hh === '24') mm.value = '00';
+    TP_NAT.set.call(inp, hh ? hh + ':' + (mm.value || '00') : ''); look();
+    inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true }));
+  };
+  h.onchange = fire; mm.onchange = fire;
+  w.addEventListener('click', e => e.stopPropagation());
+  inp.before(w); w.append(h, sep, mm, inp);
+  new MutationObserver(look).observe(inp, { attributes: true, attributeFilter: ['class', 'disabled'] });
+  show(TP_NAT.get.call(inp));
+}
+function tpScan(root) { (root || document).querySelectorAll('input[type=time]').forEach(tpUpgrade); }
+new MutationObserver(() => tpScan()).observe(document.documentElement, { childList: true, subtree: true });
+document.addEventListener('reset', e => setTimeout(() => $$('input', e.target).forEach(i => { if (i.__tp) i.value = TP_NAT.get.call(i); }), 0), true);
 function hm(m) { return (m === null || m === undefined || m === '') ? '' : pad(Math.floor(m / 60)) + ':' + pad(m % 60); }
 function dur(m) { if (m === null || m === undefined) return ''; const s = m < 0 ? '−' : ''; m = Math.abs(Math.round(m)); return s + Math.floor(m / 60) + ':' + pad(m % 60); }
 function localDate(d) { d = d || new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
@@ -1332,7 +1378,7 @@ function renderDay(m, d, onChange) {
     (projRows ? '<h2 style="margin-top:16px">Projekty</h2><div class="tbl-wrap"><table class="ctbl"><colgroup><col><col style="width:64px"><col style="width:64px"><col style="width:64px"></colgroup><thead><tr><th>Projekt</th><th>Začátek</th><th>Konec</th><th>Celkem</th></tr></thead><tbody>' + projRows + '</tbody></table></div>' : '') +
     (d.canEdit && isMgr() ? '<div class="row" style="margin-top:14px"><button class="btn sm" type="button" id="dmulti">Vícedenní práce od tohoto dne…</button></div>' : '') +
     (d.canEdit ? '<div class="card" style="margin-top:16px;background:var(--surface-2)"><h2 id="eft">Přidat záznam</h2><form id="ef" class="grid2">' +
-      '<div class="f"><span style="display:block;font-size:13px;color:var(--muted);margin-bottom:4px">Čas</span><div class="row" style="gap:10px;align-items:center;flex-wrap:nowrap"><input name="time" type="time" required style="flex:1;min-width:0"><label class="small" id="efmid" style="white-space:nowrap;display:none"><input type="checkbox" name="mid"> 24:00</label></div></div>' +
+      '<label class="f">Čas<input name="time" type="time" required></label>' +
       '<label class="f">Událost<select name="type">' + Object.keys(s.eventTypes).map(k => '<option value="' + k + '">' + esc(s.eventTypes[k]) + '</option>').join('') + '</select></label>' +
       '<label class="f" id="efp">Projekt<select name="projectId"><option value="">Bez projektu</option>' + S.boot.projects.map(p => '<option value="' + esc(p.id) + '">' + esc(p.code + ' – ' + p.name) + '</option>').join('') + '</select></label>' +
       '<label class="f">Poznámka / důvod opravy<input name="note" maxlength="200"></label>' +
@@ -1353,15 +1399,12 @@ function renderDay(m, d, onChange) {
   });
   const f = $('#ef', m);
   if (f) {
-    // odchod o půlnoci: „24:00“ (pole typu time 24:00 neumí, proto zaškrtnutí)
-    const syncMid = () => { const on = f.type.value === 'OUT' && f.mid.checked; f.time.disabled = on; f.time.required = !on; if (on) f.time.value = ''; };
-    const syncType = () => { $('#efp', m).style.display = f.type.value === 'IN' ? '' : 'none'; $('#efmid', m).style.display = f.type.value === 'OUT' ? '' : 'none'; if (f.type.value !== 'OUT') f.mid.checked = false; syncMid(); };
-    f.mid.onchange = syncMid;
+    const syncType = () => { $('#efp', m).style.display = f.type.value === 'IN' ? '' : 'none'; };
     let touched = false;
     const defTime = () => {
       // nový záznam má čas prázdný (uživatel ho musí vyplnit), ať formulář nevypadá jako existující pípnutí;
       // čas se předvyplní jen když vybraný projekt má nastavený svůj začátek/konec
-      if (touched || f.id.value || f.mid.checked) return;
+      if (touched || f.id.value) return;
       const ins = d.events.filter(e => e.type === 'IN');
       const lastP = ins.length ? projById(ins[ins.length - 1].projectId) : null;
       const selP = projById(f.projectId.value);
@@ -1375,8 +1418,9 @@ function renderDay(m, d, onChange) {
     $('#efc', m).onclick = () => { f.reset(); f.id.value = ''; touched = false; $('#eft', m).textContent = 'Přidat záznam'; $('#efc', m).style.display = 'none'; syncType(); defTime(); };
     f.onsubmit = async e => {
       e.preventDefault();
+      if (f.time.value === '24:00' && f.type.value !== 'OUT') return fail(new Error('Čas 24:00 (půlnoc) jde zadat jen u odchodu.'));
       const b = $('button[type=submit]', f); b.disabled = true;
-      const a = { id: f.id.value, email: d.user.email, date: d.date, time: f.type.value === 'OUT' && f.mid.checked ? '24:00' : f.time.value, type: f.type.value, projectId: f.type.value === 'IN' ? f.projectId.value : '', note: f.note.value };
+      const a = { id: f.id.value, email: d.user.email, date: d.date, time: f.time.value, type: f.type.value, projectId: f.type.value === 'IN' ? f.projectId.value : '', note: f.note.value };
       // záznam se v seznamu ukáže hned, souhrny se dopočítají po odpovědi serveru
       renderDay(m, dayOptimistic(d, x => {
         const ev = a.id ? x.events.filter(e => e.id === a.id)[0] : null;
@@ -1392,7 +1436,7 @@ function renderDay(m, d, onChange) {
     };
     $$('[data-ed]', m).forEach(b => b.onclick = () => {
       const ev = d.events.filter(x => x.id === b.dataset.ed)[0];
-      f.id.value = ev.id; f.mid.checked = ev.time === '24:00'; f.time.value = ev.time === '24:00' ? '' : ev.time; f.type.value = ev.type; f.projectId.value = ev.projectId || ''; f.note.value = ev.note || '';
+      f.id.value = ev.id; f.time.value = ev.time; f.type.value = ev.type; f.projectId.value = ev.projectId || ''; f.note.value = ev.note || '';
       $('#eft', m).textContent = 'Upravit záznam ' + ev.time; $('#efc', m).style.display = ''; syncType();
       f.scrollIntoView({ behavior: 'smooth' });
     });
@@ -1513,7 +1557,7 @@ function monthTable(md) {
     const canInline = editable && d.events.length;
     const eplist = d.events.map(ev =>
       '<label class="epr"><span class="epl"><span class="dot ' + ev.type + '"></span>' + esc(evShort(ev.type)) + '</span>' +
-      (ev.time === '24:00' ? t24() : '<input type="time" class="tin live t-' + ev.type + '" data-ev="' + ev.id + '" data-date="' + d.date + '" value="' + esc(ev.time) + '">') +
+      '<input type="time" class="tin live t-' + ev.type + '" data-ev="' + ev.id + '" data-date="' + d.date + '" value="' + esc(ev.time) + '">' +
       (ev.type === 'IN' ? projSelect(ev, true, d.date) : '') +
       '</label>').join('');
     const grid = '<div class="tcg"><div><span>Příchod</span><b>' + (hm(c.firstIn) || '—') + '</b></div><div><span>Odchod</span><b>' + out + '</b></div><div><span>Přestávka</span><b>' + (c.breakMin ? dur(c.breakMin) : '—') + '</b></div><div><span>Práce</span><b>' + (c.netMin ? dur(c.netMin) : '—') + '</b></div></div>';
@@ -1619,9 +1663,7 @@ function bindInlineTimes(box, md, email, y, m) {
 }
 
 // hromadný režim: celý měsíc jako editovatelný seznam časů, uložení jedním požadavkem
-function t24() { return '<b class="t24" title="Půlnoc – změnit lze v detailu dne">24:00</b>'; }
 function fixInput(ev) {
-  if (ev.time === '24:00') return t24();
   const cur = (S.fixEdits && S.fixEdits[ev.id] !== undefined) ? S.fixEdits[ev.id] : ev.time;
   return '<input type="time" class="tin fix t-' + ev.type + (cur !== ev.time ? ' dirty' : '') + '" data-ev="' + ev.id + '" data-orig="' + esc(ev.time) + '" value="' + esc(cur) + '">';
 }
@@ -1866,15 +1908,14 @@ async function multiDayForm(date, done, pre) {
     list.map(u => '<label class="mdu"><input type="checkbox" name="u" value="' + esc(u.email) + '"' + (pre.indexOf(u.email) >= 0 ? ' checked' : '') + '> <span><b>' + esc(u.lastName || u.name) + '</b>' + (u.lastName ? ' ' + esc(u.firstName || '') : '') + '</span></label>').join('') + '</div></div>' +
     '<label class="f" style="grid-column:1/-1">Projekt<select name="projectId"><option value="">Bez projektu</option>' + S.boot.projects.map(p => '<option value="' + esc(p.id) + '">' + esc(p.code + ' – ' + p.name) + '</option>').join('') + '</select></label>' +
     '<div class="mdtimes" style="grid-column:1/-1"><label class="f">Příchod – den<input name="fromDate" type="date" required value="' + date + '"></label><label class="f">Příchod – čas<input name="fromTime" type="time" required></label>' +
-    '<label class="f">Odchod – den<input name="toDate" type="date" required value="' + to + '"></label><div class="f"><span style="display:block;font-size:13px;color:var(--muted);margin-bottom:4px">Odchod – čas</span><div class="row" style="gap:10px;align-items:center;flex-wrap:nowrap"><input name="toTime" type="time" required style="flex:1;min-width:0"><label class="small" style="white-space:nowrap"><input type="checkbox" name="mid"> 24:00</label></div></div></div>' +
+    '<label class="f">Odchod – den<input name="toDate" type="date" required value="' + to + '"></label><label class="f">Odchod – čas<input name="toTime" type="time" required></label></div>' +
     '<label class="f" style="grid-column:1/-1">Poznámka<input name="note" maxlength="200"></label>' +
     '<div class="muted small" style="grid-column:1/-1">Zapíše se jeden příchod a jeden odchod; práce běží nepřetržitě a čas se rozdělí do jednotlivých dnů. Nejvýš 7 dní. Přestávka se počítá jednou za celou práci podle nastavení (lze změnit v detailu dne). Pracovník v tom období nesmí mít jiné záznamy – jinak zaškrtni smazání níže.</div>' +
     '<label class="small" style="grid-column:1/-1;display:flex;gap:8px;align-items:flex-start"><input type="checkbox" name="replace" style="margin-top:2px"> <span><b>Smazat dosavadní záznamy</b> vybraných pracovníků ve dnech od–do (všechny příchody, odchody a přestávky) a nahradit je touto prací</span></label>' +
     '<div id="mdsum" class="small" style="grid-column:1/-1"></div>' +
     '<div class="row" style="grid-column:1/-1"><button class="btn primary" type="submit">Zapsat</button><button class="btn" type="button" data-close>Zavřít</button></div></form>', true);
   const f = $('#mdf', m);
-  const toT = () => f.mid.checked ? '24:00' : f.toTime.value;
-  f.mid.onchange = () => { f.toTime.disabled = f.mid.checked; f.toTime.required = !f.mid.checked; if (f.mid.checked) f.toTime.value = ''; };
+  const toT = () => f.toTime.value;
   const sync = () => {
     const sel = $$('input[name=u]:checked', f).length;
     let txt = 'Vybráno pracovníků: ' + sel;
@@ -1893,6 +1934,7 @@ async function multiDayForm(date, done, pre) {
     e.preventDefault();
     const emails = $$('input[name=u]:checked', f).map(x => x.value);
     if (!emails.length) return fail(new Error('Vyberte pracovníky.'));
+    if (f.fromTime.value === '24:00') return fail(new Error('Příchod nemůže být ve 24:00 – zadejte 0:00 následujícího dne.'));
     const repl = f.replace.checked;
     if (repl && !await askConfirm('Smazat dosavadní záznamy?', '<div>Vybraným pracovníkům (' + emails.length + ') se smažou <b>všechny záznamy</b> ve dnech <b>' + czDate(f.fromDate.value) + ' – ' + czDate(f.toDate.value) + '</b> a zapíše se místo nich tato vícedenní práce.</div><div class="small muted" style="margin-top:6px">Smazání je vidět v historii změn.</div>', 'Smazat a zapsat', true)) return;
     try {
@@ -2165,7 +2207,7 @@ VIEWS.users = async function (el) {
     list.map(u => '<div class="ucard click' + (u.active ? '' : ' off') + '" data-u="' + esc(u.email) + '">' +
       '<div class="uc1"><span class="uno">' + (u.personalNo ? esc(u.personalNo) : '–') + '</span><span class="unm"><b>' + esc(u.lastName) + '</b> ' + esc(u.firstName) + '</span>' + (u.active ? badge('Aktivní', 'ok') : badge('Neaktivní')) + '</div>' +
       '<div class="uc2">' + esc(s.roles[u.role]) + (u.managerEmail ? ' · vedoucí ' + esc(name(u.managerEmail)) : '') + '</div>' +
-      '<div class="uc2">' + u.dailyHours + ' h/den · jádro ' + esc(u.coreStart) + '–' + esc(u.coreEnd) + (u.cardId ? ' ' + badge('karta') : '') + (u.hasPin ? ' ' + badge('PIN') : '') + '</div>' +
+      '<div class="uc2">' + u.dailyHours + ' h/den · jádro ' + esc(u.coreStart) + '–' + esc(u.coreEnd) + (u.cardId ? ' ' + badge('karta') : '') + (u.hasPin ? ' ' + badge('PIN') : '') + (u.selfBreak ? ' ' + badge('přestávka') : '') + '</div>' +
       '<div class="uc2 uem">' + esc(u.email) + '</div></div>').join('') + '</div>' +
     '<div class="tbl-wrap utbl"><table><thead><tr>' + sh('no', 'Os. číslo') + sh('name', 'Příjmení') + '<th>Jméno</th><th>E-mail</th><th>Role</th><th>Vedoucí</th><th>Fond / den</th><th>Pevné jádro</th><th>Karta / PIN</th><th>Stav</th><th></th></tr></thead><tbody>' +
     list.map(u => '<tr class="click' + (u.active ? '' : ' off') + '" data-u="' + esc(u.email) + '"><td class="num">' + esc(u.personalNo || '') + '</td><td><b>' + esc(u.lastName) + '</b></td><td>' + esc(u.firstName) + '</td><td>' + esc(u.email) + '</td><td>' + esc(s.roles[u.role]) + '</td>' +
@@ -2198,15 +2240,16 @@ function userForm(u, users, el) {
     '<label class="f">Fond – hodin denně<input name="dailyHours" type="number" step="0.25" min="0" max="24" value="' + u.dailyHours + '"></label>' +
     '<div class="row"><label class="f" style="flex:1">Jádro od<input name="coreStart" type="time" value="' + esc(u.coreStart) + '"></label><label class="f" style="flex:1">Jádro do<input name="coreEnd" type="time" value="' + esc(u.coreEnd) + '"></label></div>' +
     '<div class="muted small" style="margin-top:-6px">Platí, jen když projekt nemá nastavený začátek/konec (jinak se jádro bere z projektu).</div>' +
+    '<label style="grid-column:1/-1;display:flex;gap:8px;align-items:flex-start;font-size:14px"><input type="checkbox" name="selfBreak"' + (u.selfBreak ? ' checked' : '') + ' style="margin-top:1px;flex:none"> <span><b>Může si sám měnit délku přestávky</b> <span class="muted small">(Auto / Žádná / 30 / 60 min v detailu dne, platí i když jinak svou docházku opravovat nesmí)</span></span></label>' +
     (adm ? '<label class="f">ID karty / čipu<input name="cardId" value="' + esc(u.cardId) + '" placeholder="přiložte kartu ke čtečce"></label>' +
       '<label class="f">PIN pro terminál ' + (u.hasPin ? '(nastaven – vyplňte jen pro změnu)' : '') + '<input name="pin" inputmode="numeric" pattern="\\d{4,8}" placeholder="4–8 číslic"></label>' +
       '<label class="f">Heslo pro přihlášení ' + (isNew ? '(prázdné = vygeneruje se)' : '(vyplňte jen pro změnu)') + '<input name="password" type="text" minlength="8" autocomplete="off" placeholder="min. 8 znaků"></label>' +
-      (isNew ? '' : '<label class="row" style="grid-column:1/-1"><input type="checkbox" name="active"' + (u.active ? ' checked' : '') + '> Aktivní (může se přihlásit a zobrazuje se v přehledech)</label>') : '<div class="muted small" style="grid-column:1/-1">Jako vedoucí můžete upravit fond pracovní doby a pevné jádro.</div>') +
+      (isNew ? '' : '<label class="row" style="grid-column:1/-1"><input type="checkbox" name="active"' + (u.active ? ' checked' : '') + '> Aktivní (může se přihlásit a zobrazuje se v přehledech)</label>') : '<div class="muted small" style="grid-column:1/-1">Jako vedoucí můžete upravit fond pracovní doby, pevné jádro a povolení měnit si přestávku.</div>') +
     '<div class="row" style="grid-column:1/-1"><button class="btn primary" type="submit">Uložit</button><button class="btn" type="button" data-close>Zavřít</button><div class="spacer"></div>' + (adm && !isNew ? '<button class="btn" type="button" id="rp">Vygenerovat nové heslo</button>' : '') + (adm && !isNew && u.email !== S.boot.user.email ? '<button class="btn danger" type="button" id="du">Smazat zaměstnance</button>' : '') + '</div></form>', true);
   const f = $('#uf', m);
   f.onsubmit = async e => {
     e.preventDefault();
-    const a = { email: isNew ? f.email.value : u.email, dailyHours: f.dailyHours.value, coreStart: f.coreStart.value, coreEnd: f.coreEnd.value };
+    const a = { email: isNew ? f.email.value : u.email, dailyHours: f.dailyHours.value, coreStart: f.coreStart.value, coreEnd: f.coreEnd.value, selfBreak: f.selfBreak.checked };
     if (adm) Object.assign(a, { firstName: f.firstName.value, lastName: f.lastName.value, role: f.role.value, managerEmail: f.managerEmail.value, personalNo: f.personalNo.value, vacationDays: f.vacationDays.value, cardId: f.cardId.value, pin: f.pin.value, password: f.password.value, active: f.active ? f.active.checked : true });
     try {
       const r = await call('saveUser', a);
