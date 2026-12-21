@@ -132,6 +132,11 @@ a { color: var(--link); }
 .nfc-s { margin-top: 8px; line-height: 1.5; }
 .nfc-a { display: grid; gap: 10px; margin-top: 28px; }
 .nfc-a .btn { min-height: 54px; font-size: 18px; justify-content: center; }
+/* společná nálepka – výběr projektu */
+.nfc.pick { align-items: flex-start; }
+.nfc.pick .nfc-t { font-size: 24px; margin-bottom: 4px; }
+.nfc-in .plist { margin-top: 18px; text-align: left; max-height: none; }
+.nfc-in .pbtn { min-height: 54px; }
 .nfc-url { width: 100%; font-size: 13px; }
 .geogate { position: fixed; inset: 0; z-index: 150; background: var(--bg); overflow-y: auto; display: flex; align-items: center; justify-content: center; padding: 24px 16px; }
 .geogate-in { max-width: 420px; width: 100%; text-align: left; }
@@ -1254,7 +1259,7 @@ function renderHome(el) {
 /* ---------- pípnutí NFC nálepkou ----------
    Nálepka nese odkaz /?nfc=ID_PROJEKTU. Po otevření se hned zapíše: mimo práci = Příchod na projekt, v práci = Odchod
    (i na jiném projektu a o přestávce). Rozhoduje server (nfcPunch), 10 s jde pípnutí vrátit (nfcUndo). */
-const NFC_UNDO = 10, NFC_KEEP = 10 * 60000;
+const NFC_UNDO = 10, NFC_KEEP = 10 * 60000, NFC_PICK = 'vyber'; // NFC_PICK = společná nálepka: projekt se vybere po přiložení
 function nfcUrl(id) { return appUrl() + '?nfc=' + encodeURIComponent(id); }
 // přečte odkaz a hned ho odstraní z adresy, aby obnovení stránky nebo návrat na kartu nepíplo znovu
 function nfcTake() {
@@ -1267,6 +1272,7 @@ function nfcTake() {
 function nfcBox(cls, html) {
   let b = $('#nfc');
   if (!b) { b = document.createElement('div'); b.id = 'nfc'; b.className = 'nfc'; b.setAttribute('role', 'dialog'); document.body.appendChild(b); }
+  b.classList.toggle('pick', cls === 'pick'); b.scrollTop = 0;
   b.innerHTML = '<div class="nfc-in ' + cls + '" aria-live="assertive">' + html + '</div>';
   return b;
 }
@@ -1277,10 +1283,11 @@ async function nfcRun() {
   if (Date.now() - n.at > NFC_KEEP) { S.nfc = null; return toast('Přiložení nálepky už vypršelo, přiložte telefon znovu.', true); }
   n.busy = true; S.punching = true;
   const free = () => { n.busy = false; S.punching = false; };
-  nfcBox('', '<div class="spinner"></div><div class="nfc-t">Zapisuji…</div><div class="nfc-p">' + esc(projLabel(n.pid)) + '</div>');
+  nfcBox('', '<div class="spinner"></div><div class="nfc-t">' + (n.pid === NFC_PICK ? 'Načítám…' : 'Zapisuji…') + '</div>' + (n.pid === NFC_PICK ? '' : '<div class="nfc-p">' + esc(projLabel(n.pid)) + '</div>'));
   try {
     // bez povinné polohy se nepípá; po jejím povolení se pokračuje z renderGeoGate
     if (geoForced() && await geoCheck(false) !== 'ok') { free(); $('#nfc').remove(); geoGate(false); return; }
+    if (n.pid === NFC_PICK) { const td = await callNet('today'); free(); setToday(td); n.at = Date.now(); return nfcPick(n, td); }
     const mode = S.boot.settings.geoMode, pos = mode === 'require' ? await getPos(true) : null;
     dropDayCache(S.boot.user.email);
     const t = await callNet('nfcPunch', { projectId: n.pid, key: n.key, lat: pos ? pos.lat : '', lng: pos ? pos.lng : '', acc: pos ? pos.acc : '' });
@@ -1290,18 +1297,60 @@ async function nfcRun() {
     S.nfcUndone = false;
     nfcDone(t);
   } catch (e) {
-    free();
+    free(); nfcErr(e);
+  }
+}
+function nfcErr(e) {
     if (!S.token) { const b = $('#nfc'); if (b) b.remove(); return; } // přihlášení vypršelo – pípne se po přihlášení
     const b = nfcBox('err', '<div class="nfc-ic">' + icon('x') + '</div><div class="nfc-t">Nezapsáno</div><div class="nfc-s">' + esc(e.message) + '</div>' +
       '<div class="nfc-a"><button class="btn primary" data-r>Zkusit znovu</button><button class="btn" data-c>Otevřít docházku</button></div>');
     $('[data-r]', b).onclick = nfcRun;
     $('[data-c]', b).onclick = () => { S.nfc = null; nfcClose(); };
-  }
+}
+/* společná nálepka: mimo práci seznam projektů (= Příchod), v práci Odchod / Změnit projekt, o přestávce Konec přestávky / Odchod */
+function nfcPick(n, t) {
+  const list = S.boot.projects, rid = (S.boot.recentProjects || []).filter(id => list.some(p => p.id === id));
+  const btn = p => '<button class="pbtn" style="--pc:' + projColor(p.id) + '" data-id="' + esc(p.id) + '"><b>' + esc(p.code) + '</b><span class="muted small">' + esc(p.name) + '</span></button>';
+  const projects = skip => {
+    const show = p => p.id !== skip, rec = rid.map(id => list.filter(p => p.id === id)[0]).filter(show);
+    const rest = list.filter(p => rid.indexOf(p.id) < 0).filter(show).concat([{ id: '', code: 'Bez projektu', name: 'Práce mimo projekty' }].filter(show));
+    return '<div class="plist">' + (rec.length ? '<div class="psec">Naposledy použité</div>' + rec.map(btn).join('') + '<div class="psec">Ostatní projekty</div>' : '') + rest.map(btn).join('') + '</div>';
+  };
+  const close = '<button class="btn" data-c>Zavřít bez zápisu</button>';
+  const now = '<div class="nfc-p">' + pdot(t.project) + ' ' + esc(projLabel(t.project)) + '</div>';
+  const draw = change => {
+    let h;
+    if (t.state === 'OUT' || change) h = '<div class="nfc-t">' + (change ? 'Změnit projekt' : 'Příchod') + '</div><div class="muted">Klepněte na projekt</div>' + projects(change ? t.project : null) + '<div class="nfc-a">' + close + '</div>';
+    else h = '<div class="nfc-t">' + (t.state === 'BREAK' ? 'Jste na přestávce' : 'Jste v práci') + '</div>' + now + '<div class="nfc-a">' + (t.state === 'BREAK' ? '<button class="btn in" data-k="BREAK_END">Konec přestávky</button>' : '') +
+      '<button class="btn out" data-k="OUT">Odchod</button>' + (t.state === 'IN' ? '<button class="btn chg" data-ch>Změnit projekt</button>' : '') + close + '</div>';
+    const b = nfcBox(t.state === 'OUT' || change ? 'pick' : '', h);
+    $('[data-c]', b).onclick = () => { S.nfc = null; nfcClose(); };
+    $$('[data-id]', b).forEach(x => x.onclick = () => nfcDo(n, 'IN', x.dataset.id, change));
+    $$('[data-k]', b).forEach(x => x.onclick = () => nfcDo(n, x.dataset.k, null, false));
+    if ($('[data-ch]', b)) $('[data-ch]', b).onclick = () => draw(true);
+  };
+  draw(false);
+}
+async function nfcDo(n, type, pid, change) {
+  if (n.busy || S.punching) return;
+  if (Date.now() - n.at > 5 * 60000) { n.at = Date.now(); return nfcRun(); } // obrazovka zůstala dlouho otevřená – znovu ověřit stav
+  n.busy = true; S.punching = true;
+  nfcBox('', '<div class="spinner"></div><div class="nfc-t">Zapisuji…</div>' + (pid === null ? '' : '<div class="nfc-p">' + esc(projLabel(pid)) + '</div>'));
+  try {
+    const mode = S.boot.settings.geoMode, geo = type !== 'BREAK_END' && mode !== 'off', pos = geo && mode === 'require' ? await getPos(true) : null;
+    dropDayCache(S.boot.user.email);
+    const t = await callNet('punch', { type: type, projectId: pid === null ? undefined : pid, lat: pos ? pos.lat : '', lng: pos ? pos.lng : '', acc: pos ? pos.acc : '', source: 'nfc' });
+    S.nfc = null; n.busy = false; S.punching = false; S.nfcUndone = false;
+    setToday(t);
+    if (geo && !pos) getPos(true, 20000).then(p => { if (p && !S.nfcUndone) callNet('punchGeo', { id: t.punchId, lat: p.lat, lng: p.lng, acc: p.acc }).catch(() => {}); });
+    if (pid) S.boot.recentProjects = [pid].concat((S.boot.recentProjects || []).filter(x => x !== pid)).slice(0, 4);
+    nfcDone(Object.assign({}, t, { punchType: type, punchProject: pid === null ? t.project : pid, nfcTitle: change ? 'Změna projektu' : '' }));
+  } catch (e) { n.busy = false; S.punching = false; n.at = Date.now(); nfcErr(e); } // Zkusit znovu = načíst stav a vybrat znovu (nic se nezapíše dvakrát)
 }
 function nfcDone(t) {
-  const type = t.punchType, inn = type === 'IN';
+  const type = t.punchType === 'OUT' ? 'OUT' : 'IN', inn = type === 'IN', ttl = t.nfcTitle || S.boot.settings.eventTypes[t.punchType] || (inn ? 'Příchod' : 'Odchod');
   const b = nfcBox(type, '<div class="nfc-ic">' + icon(t.nfcIgnored ? 'clock' : 'check') + '</div>' +
-    '<div class="nfc-t">' + (inn ? 'Příchod' : 'Odchod') + '</div><div class="nfc-tm">' + esc(t.punchTime) + '</div>' +
+    '<div class="nfc-t">' + esc(ttl) + '</div><div class="nfc-tm">' + esc(t.punchTime) + '</div>' +
     '<div class="nfc-p">' + (inn ? pdot(t.punchProject) + ' ' + esc(projLabel(t.punchProject)) : 'Odpracováno dnes ' + dur(t.netMin)) + '</div>' +
     (t.nfcIgnored ? '<div class="nfc-s muted">Už je zapsáno. Další přiložení se počítá až po minutě.</div>' : '') +
     '<div class="nfc-a"><button class="btn primary" data-c>Hotovo</button>' + (t.nfcIgnored ? '' : '<button class="btn" data-u>Vrátit zpět (' + NFC_UNDO + ')</button>') + '</div>');
@@ -1319,7 +1368,7 @@ function nfcDone(t) {
       try {
         S.nfcUndone = true;
         const nt = await callNet('nfcUndo', { id: t.punchId });
-        dropDayCache(S.boot.user.email); setToday(nt); nfcClose(); toast((inn ? 'Příchod' : 'Odchod') + ' zrušen');
+        dropDayCache(S.boot.user.email); setToday(nt); nfcClose(); toast(ttl + ' – vráceno zpět');
       } catch (e) { $('[data-c]', b).disabled = false; throw e; }
     });
   };
@@ -1327,7 +1376,7 @@ function nfcDone(t) {
 /* správa: odkaz projektu a zápis na nálepku (Web NFC umí jen Chrome na Androidu) */
 function nfcForm(p) {
   const url = nfcUrl(p.id), can = 'NDEFReader' in window;
-  const m = openModal('NFC nálepka', '<div class="row" style="margin-bottom:12px">' + pdot(p.id) + '<b>' + esc(p.code) + '</b><span class="muted">' + esc(p.name) + '</span></div>' +
+  const m = openModal('NFC nálepka', '<div class="row" style="margin-bottom:12px">' + (p.id === NFC_PICK ? '' : pdot(p.id)) + '<b>' + esc(p.code) + '</b><span class="muted">' + esc(p.name) + '</span></div>' +
     '<p>' + (can ? 'Klepněte na <b>Zapsat na nálepku</b> a přiložte k ní zadní stranu telefonu. Dosavadní obsah nálepky se přepíše.'
       : 'Nálepku jde zapsat přímo odsud v <b>Chromu na telefonu s Androidem</b>. Jinak odkaz zkopírujte a zapište ho aplikací <b>NFC Tools</b> (Zápis → Přidat záznam → URL).') + '</p>' +
     '<label class="f">Odkaz na nálepce<input class="nfc-url" id="nurl" readonly value="' + esc(url) + '"></label>' +
@@ -2272,7 +2321,7 @@ VIEWS.projects = async function (el) {
   const list = await call('projects');
   S.boot.projectNames = list;
   S.boot.projects = list.filter(p => p.active);
-  el.innerHTML = '<div class="row" style="margin-bottom:16px"><h1 style="margin:0">Projekty</h1><div class="spacer"></div><button class="btn primary" id="np">Nový projekt</button></div>' +
+  el.innerHTML = '<div class="row" style="margin-bottom:16px"><h1 style="margin:0">Projekty</h1><div class="spacer"></div><button class="btn" id="nfcall">Společná NFC nálepka</button><button class="btn primary" id="np">Nový projekt</button></div>' +
     '<div class="tbl-wrap rwrap"><table class="rtbl"><thead><tr><th>Zkratka</th><th>Název</th><th>Čas</th><th>Stav</th><th></th></tr></thead><tbody>' +
     (list.length ? list.map(p => '<tr' + (p.active ? '' : ' class="off"') + '><td class="rt">' + pdot(p.id) + '<b>' + esc(p.code) + '</b><span class="rbadge">' + (p.active ? badge('Aktivní', 'ok') : badge('Neaktivní')) + '</span></td><td data-label="Název"><span class="rv">' + esc(p.name) + '</span></td><td class="num" data-label="Čas">' + (p.start || p.end ? esc(p.start) + '–' + esc(p.end) : '') + (p.overnight ? ' ' + badge('přes půlnoc', 'info') : '') + '</td><td class="rhide">' + (p.active ? badge('Aktivní', 'ok') : badge('Neaktivní')) + '</td><td class="ract">' + (p.active ? '<button class="btn sm" data-nfc="' + esc(p.id) + '">NFC</button> ' : '') + '<button class="btn sm" data-p="' + esc(p.id) + '">Upravit</button></td></tr>').join('')
       : '<tr><td colspan="5" class="empty">Zatím žádné projekty. Pracovníci mohou zatím zadávat „Bez projektu“.</td></tr>') + '</tbody></table></div>';
@@ -2295,6 +2344,7 @@ VIEWS.projects = async function (el) {
     };
   };
   $('#np', el).onclick = () => form();
+  $('#nfcall', el).onclick = () => nfcForm({ id: NFC_PICK, code: 'Společná nálepka', name: 'projekt se vybere po přiložení' });
   $$('[data-nfc]', el).forEach(b => b.onclick = () => nfcForm(list.filter(x => x.id === b.dataset.nfc)[0]));
   $$('[data-p]', el).forEach(b => b.onclick = () => form(list.filter(x => x.id === b.dataset.p)[0]));
 };
