@@ -119,6 +119,20 @@ a { color: var(--link); }
 .bseg button { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; min-height: 36px; padding: 6px 4px; border: none; border-radius: 7px; background: none; color: inherit; font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
 .bseg button.on { background: var(--primary); color: var(--primary-ink); font-weight: 650; }
 .bseg button:disabled { opacity: .8; }
+/* pípnutí NFC nálepkou */
+.nfc { position: fixed; inset: 0; z-index: 10000; background: var(--bg); color: var(--ink, inherit); overflow-y: auto; display: flex; align-items: center; justify-content: center; padding: 24px 16px; }
+.nfc-in { width: 100%; max-width: 420px; text-align: center; }
+.nfc-in .spinner { margin: 0 auto 16px; }
+.nfc-ic { width: 96px; height: 96px; margin: 0 auto 18px; border-radius: 50%; display: grid; place-items: center; background: var(--primary); color: #fff; }
+.nfc-ic svg { width: 52px; height: 52px; stroke-width: 2.4; }
+.nfc-in.IN .nfc-ic { background: #1a9e5c; } .nfc-in.OUT .nfc-ic, .nfc-in.err .nfc-ic { background: #d23b3b; }
+.nfc-t { font-size: 30px; font-weight: 800; line-height: 1.15; }
+.nfc-tm { font-size: 56px; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; margin: 4px 0; }
+.nfc-p { font-size: 18px; font-weight: 600; overflow-wrap: anywhere; }
+.nfc-s { margin-top: 8px; line-height: 1.5; }
+.nfc-a { display: grid; gap: 10px; margin-top: 28px; }
+.nfc-a .btn { min-height: 54px; font-size: 18px; justify-content: center; }
+.nfc-url { width: 100%; font-size: 13px; }
 .geogate { position: fixed; inset: 0; z-index: 150; background: var(--bg); overflow-y: auto; display: flex; align-items: center; justify-content: center; padding: 24px 16px; }
 .geogate-in { max-width: 420px; width: 100%; text-align: left; }
 .geogate-in h2 { font-size: 22px; margin: 6px 0 12px; }
@@ -912,7 +926,9 @@ const ICONS = {
   edit: '<path d="M4 20h4L18.5 9.5a2.1 2.1 0 0 0-3-3L5 17v3z"/><path d="M14 7l3 3"/>',
   trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
   note: '<path d="M5 4h10l4 4v12H5z"/><path d="M15 4v4h4M8 12h8M8 16h5"/>',
-  chev: '<path d="M6 9l6 6 6-6"/>'
+  chev: '<path d="M6 9l6 6 6-6"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  nfc: '<path d="M6 8.5a7 7 0 0 1 0 7M10 6a11 11 0 0 1 0 12M14 3.5a15.5 15.5 0 0 1 0 17"/>'
 };
 function icon(n) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + (ICONS[n] || '') + '</svg>'; }
 const APP_LOGO = 'data:image/webp;base64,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';
@@ -1034,7 +1050,7 @@ async function geoGate(probe) {
 }
 function renderGeoGate() {
   let g = document.getElementById('geogate');
-  if (GEO.st === 'ok' || !geoForced()) { if (g) { g.remove(); toast('Poloha povolena'); } return; }
+  if (GEO.st === 'ok' || !geoForced()) { if (g) { g.remove(); toast('Poloha povolena'); } nfcRun(); return; }
   if (!g) { g = document.createElement('div'); g.id = 'geogate'; g.className = 'geogate'; document.body.appendChild(g); }
   const ios = isIOS();
   const how = GEO.st === 'prompt' ? '<p>Docházka u příchodu a odchodu zaznamená místo, aby se to nemuselo řešit ručně. Mezitím polohu nesleduje.</p><p>Klepněte na <b>Povolit polohu</b> a potom v dotazu telefonu zvolte <b>Povolit</b>' + (ios ? ' (případně „Při používání aplikace“)' : '') + '.</p>'
@@ -1089,6 +1105,7 @@ function renderShell() {
   go(S.view || 'home');
   if (geoForced()) geoGate(false).then(() => { if (GEO.st === 'ok') geoGate(true); });
   else setTimeout(askGeoOnce, 1500);
+  nfcRun();
 }
 function renderNav() {
   $('#nav').innerHTML = navItems().map(i => i.sec ? '<div class="nav-sec">' + esc(i.sec) + '</div>' :
@@ -1233,6 +1250,108 @@ function renderHome(el) {
       callNet('dayAll', { date: localDate() }).then(l => { S.hc = teamCounts(l); S.hcFresh = true; const h = $('#hstats'); if (h) h.innerHTML = teamTiles(S.hc); }).catch(() => { S.hcAt = 0; });
     }
   }
+}
+/* ---------- pípnutí NFC nálepkou ----------
+   Nálepka nese odkaz /?nfc=ID_PROJEKTU. Po otevření se hned zapíše: mimo práci = Příchod na projekt, v práci = Odchod
+   (i na jiném projektu a o přestávce). Rozhoduje server (nfcPunch), 10 s jde pípnutí vrátit (nfcUndo). */
+const NFC_UNDO = 10, NFC_KEEP = 10 * 60000;
+function nfcUrl(id) { return appUrl() + '?nfc=' + encodeURIComponent(id); }
+// přečte odkaz a hned ho odstraní z adresy, aby obnovení stránky nebo návrat na kartu nepíplo znovu
+function nfcTake() {
+  let pid = null;
+  try { pid = new URLSearchParams(location.search).get('nfc'); } catch (e) {}
+  if (pid === null) return;
+  try { history.replaceState(null, '', location.pathname); } catch (e) {}
+  if (pid) S.nfc = { pid: pid, at: Date.now(), key: Date.now().toString(36) + Math.random().toString(36).slice(2, 10) };
+}
+function nfcBox(cls, html) {
+  let b = $('#nfc');
+  if (!b) { b = document.createElement('div'); b.id = 'nfc'; b.className = 'nfc'; b.setAttribute('role', 'dialog'); document.body.appendChild(b); }
+  b.innerHTML = '<div class="nfc-in ' + cls + '" aria-live="assertive">' + html + '</div>';
+  return b;
+}
+function nfcClose() { clearInterval(S.nfcT); const b = $('#nfc'); if (b) b.remove(); if (S.boot && $('#main')) go('home'); }
+async function nfcRun() {
+  const n = S.nfc;
+  if (!n || n.busy || !S.token || !S.boot) return;
+  if (Date.now() - n.at > NFC_KEEP) { S.nfc = null; return toast('Přiložení nálepky už vypršelo, přiložte telefon znovu.', true); }
+  n.busy = true; S.punching = true;
+  const free = () => { n.busy = false; S.punching = false; };
+  nfcBox('', '<div class="spinner"></div><div class="nfc-t">Zapisuji…</div><div class="nfc-p">' + esc(projLabel(n.pid)) + '</div>');
+  try {
+    // bez povinné polohy se nepípá; po jejím povolení se pokračuje z renderGeoGate
+    if (geoForced() && await geoCheck(false) !== 'ok') { free(); $('#nfc').remove(); geoGate(false); return; }
+    const mode = S.boot.settings.geoMode, pos = mode === 'require' ? await getPos(true) : null;
+    dropDayCache(S.boot.user.email);
+    const t = await callNet('nfcPunch', { projectId: n.pid, key: n.key, lat: pos ? pos.lat : '', lng: pos ? pos.lng : '', acc: pos ? pos.acc : '' });
+    S.nfc = null; free();
+    setToday(t);
+    if (!t.nfcIgnored && mode !== 'off' && !pos) getPos(true, 20000).then(p => { if (p && !S.nfcUndone) callNet('punchGeo', { id: t.punchId, lat: p.lat, lng: p.lng, acc: p.acc }).catch(() => {}); });
+    S.nfcUndone = false;
+    nfcDone(t);
+  } catch (e) {
+    free();
+    if (!S.token) { const b = $('#nfc'); if (b) b.remove(); return; } // přihlášení vypršelo – pípne se po přihlášení
+    const b = nfcBox('err', '<div class="nfc-ic">' + icon('x') + '</div><div class="nfc-t">Nezapsáno</div><div class="nfc-s">' + esc(e.message) + '</div>' +
+      '<div class="nfc-a"><button class="btn primary" data-r>Zkusit znovu</button><button class="btn" data-c>Otevřít docházku</button></div>');
+    $('[data-r]', b).onclick = nfcRun;
+    $('[data-c]', b).onclick = () => { S.nfc = null; nfcClose(); };
+  }
+}
+function nfcDone(t) {
+  const type = t.punchType, inn = type === 'IN';
+  const b = nfcBox(type, '<div class="nfc-ic">' + icon(t.nfcIgnored ? 'clock' : 'check') + '</div>' +
+    '<div class="nfc-t">' + (inn ? 'Příchod' : 'Odchod') + '</div><div class="nfc-tm">' + esc(t.punchTime) + '</div>' +
+    '<div class="nfc-p">' + (inn ? pdot(t.punchProject) + ' ' + esc(projLabel(t.punchProject)) : 'Odpracováno dnes ' + dur(t.netMin)) + '</div>' +
+    (t.nfcIgnored ? '<div class="nfc-s muted">Už je zapsáno. Další přiložení se počítá až po minutě.</div>' : '') +
+    '<div class="nfc-a"><button class="btn primary" data-c>Hotovo</button>' + (t.nfcIgnored ? '' : '<button class="btn" data-u>Vrátit zpět (' + NFC_UNDO + ')</button>') + '</div>');
+  $('[data-c]', b).onclick = nfcClose;
+  const u = $('[data-u]', b), end = Date.now() + NFC_UNDO * 1000;
+  clearInterval(S.nfcT);
+  S.nfcT = setInterval(() => {
+    const left = Math.ceil((end - Date.now()) / 1000);
+    if (left <= 0) return nfcClose();
+    if (u) u.textContent = 'Vrátit zpět (' + left + ')';
+  }, 250);
+  if (u) u.onclick = () => {
+    clearInterval(S.nfcT); $('[data-c]', b).disabled = true; u.textContent = 'Vrátit zpět';
+    runBtn(u, async () => {
+      try {
+        S.nfcUndone = true;
+        const nt = await callNet('nfcUndo', { id: t.punchId });
+        dropDayCache(S.boot.user.email); setToday(nt); nfcClose(); toast((inn ? 'Příchod' : 'Odchod') + ' zrušen');
+      } catch (e) { $('[data-c]', b).disabled = false; throw e; }
+    });
+  };
+}
+/* správa: odkaz projektu a zápis na nálepku (Web NFC umí jen Chrome na Androidu) */
+function nfcForm(p) {
+  const url = nfcUrl(p.id), can = 'NDEFReader' in window;
+  const m = openModal('NFC nálepka', '<div class="row" style="margin-bottom:12px">' + pdot(p.id) + '<b>' + esc(p.code) + '</b><span class="muted">' + esc(p.name) + '</span></div>' +
+    '<p>' + (can ? 'Klepněte na <b>Zapsat na nálepku</b> a přiložte k ní zadní stranu telefonu. Dosavadní obsah nálepky se přepíše.'
+      : 'Nálepku jde zapsat přímo odsud v <b>Chromu na telefonu s Androidem</b>. Jinak odkaz zkopírujte a zapište ho aplikací <b>NFC Tools</b> (Zápis → Přidat záznam → URL).') + '</p>' +
+    '<label class="f">Odkaz na nálepce<input class="nfc-url" id="nurl" readonly value="' + esc(url) + '"></label>' +
+    '<div class="small" id="nst" role="status" style="min-height:22px;margin:10px 0"></div>' +
+    '<div class="row end" style="gap:8px"><button class="btn" type="button" data-close>Zavřít</button><button class="btn' + (can ? '' : ' primary') + '" type="button" id="ncp">Kopírovat odkaz</button>' +
+    (can ? '<button class="btn primary" type="button" id="nwr">Zapsat na nálepku</button>' : '') + '</div>');
+  $('#ncp', m).onclick = async () => {
+    try { await navigator.clipboard.writeText(url); toast('Odkaz zkopírován'); } catch (e) { $('#nurl', m).select(); toast('Odkaz označen, zkopírujte ho ručně'); }
+  };
+  if (can) $('#nwr', m).onclick = () => runBtn($('#nwr', m), async () => {
+    const st = $('#nst', m), b = $('#nwr', m), h = 'Zapsat další nálepku', ac = new AbortController();
+    const w = setInterval(() => { if (!document.body.contains(m)) ac.abort(); }, 300), to = setTimeout(() => ac.abort(), 30000);
+    st.style.color = ''; st.textContent = 'Přiložte telefon k nálepce…';
+    try {
+      await new NDEFReader().write({ records: [{ recordType: 'url', data: url }] }, { signal: ac.signal });
+      st.style.color = 'var(--ok)'; st.textContent = 'Zapsáno. Nálepku můžete nalepit.';
+      b.classList.remove('busy'); b.disabled = false; b.textContent = h;
+    } catch (e) {
+      st.textContent = '';
+      if (!document.body.contains(m)) return;
+      throw new Error(e.name === 'AbortError' ? 'Nálepka se do 30 s nenašla, zkuste to znovu.' : e.name === 'NotAllowedError' ? 'Prohlížeč nemá povolené NFC. Povolte ho v oprávněních stránky.'
+        : e.name === 'NotReadableError' ? 'NFC je v telefonu vypnuté. Zapněte ho v nastavení.' : 'Zápis se nepovedl. Podržte telefon u nálepky déle.');
+    } finally { clearInterval(w); clearTimeout(to); }
+  });
 }
 function editProjectNote(t, el) {
   const m = openModal('Poznámka k projektu', '<div class="muted small" style="margin-bottom:8px">' + esc(projLabel(t.project)) + (t.projectSince ? ' · od ' + esc(t.projectSince) : '') + '</div>' +
@@ -2155,7 +2274,7 @@ VIEWS.projects = async function (el) {
   S.boot.projects = list.filter(p => p.active);
   el.innerHTML = '<div class="row" style="margin-bottom:16px"><h1 style="margin:0">Projekty</h1><div class="spacer"></div><button class="btn primary" id="np">Nový projekt</button></div>' +
     '<div class="tbl-wrap rwrap"><table class="rtbl"><thead><tr><th>Zkratka</th><th>Název</th><th>Čas</th><th>Stav</th><th></th></tr></thead><tbody>' +
-    (list.length ? list.map(p => '<tr' + (p.active ? '' : ' class="off"') + '><td class="rt">' + pdot(p.id) + '<b>' + esc(p.code) + '</b><span class="rbadge">' + (p.active ? badge('Aktivní', 'ok') : badge('Neaktivní')) + '</span></td><td data-label="Název"><span class="rv">' + esc(p.name) + '</span></td><td class="num" data-label="Čas">' + (p.start || p.end ? esc(p.start) + '–' + esc(p.end) : '') + (p.overnight ? ' ' + badge('přes půlnoc', 'info') : '') + '</td><td class="rhide">' + (p.active ? badge('Aktivní', 'ok') : badge('Neaktivní')) + '</td><td class="ract"><button class="btn sm" data-p="' + esc(p.id) + '">Upravit</button></td></tr>').join('')
+    (list.length ? list.map(p => '<tr' + (p.active ? '' : ' class="off"') + '><td class="rt">' + pdot(p.id) + '<b>' + esc(p.code) + '</b><span class="rbadge">' + (p.active ? badge('Aktivní', 'ok') : badge('Neaktivní')) + '</span></td><td data-label="Název"><span class="rv">' + esc(p.name) + '</span></td><td class="num" data-label="Čas">' + (p.start || p.end ? esc(p.start) + '–' + esc(p.end) : '') + (p.overnight ? ' ' + badge('přes půlnoc', 'info') : '') + '</td><td class="rhide">' + (p.active ? badge('Aktivní', 'ok') : badge('Neaktivní')) + '</td><td class="ract">' + (p.active ? '<button class="btn sm" data-nfc="' + esc(p.id) + '">NFC</button> ' : '') + '<button class="btn sm" data-p="' + esc(p.id) + '">Upravit</button></td></tr>').join('')
       : '<tr><td colspan="5" class="empty">Zatím žádné projekty. Pracovníci mohou zatím zadávat „Bez projektu“.</td></tr>') + '</tbody></table></div>';
   const form = p => {
     p = p || { id: '', code: '', name: '', active: true, color: '', start: '', end: '', overnight: false };
@@ -2176,6 +2295,7 @@ VIEWS.projects = async function (el) {
     };
   };
   $('#np', el).onclick = () => form();
+  $$('[data-nfc]', el).forEach(b => b.onclick = () => nfcForm(list.filter(x => x.id === b.dataset.nfc)[0]));
   $$('[data-p]', el).forEach(b => b.onclick = () => form(list.filter(x => x.id === b.dataset.p)[0]));
 };
 
@@ -2486,10 +2606,13 @@ VIEWS.profile = async function (el) {
  * ================================================================ */
 window.addEventListener('popstate', e => { if (S.boot && $('#main')) { go((e.state && e.state.v) || 'home', null, true); } });
 (async function init() {
+  // předběžné načtení stránky prohlížečem nesmí nic zapsat
+  if (document.prerendering) await new Promise(res => document.addEventListener('prerenderingchange', res, { once: true }));
+  nfcTake();
   S.starting = true;
   S.token = store.get('token');
   if (!S.token) { S.token = sess.get('token'); S.shared = !!S.token; }
-  if (!S.token) return viewLogin();
+  if (!S.token) return viewLogin(S.nfc ? 'Přihlaste se, pípnutí z nálepky se pak zapíše samo.' : '');
   startIdle();
   let cached = null;
   try { cached = JSON.parse(cStore().get('boot') || 'null'); } catch (e) {}
