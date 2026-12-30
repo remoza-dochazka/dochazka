@@ -839,7 +839,7 @@ function tpUpgrade(inp) {
     TP_NAT.set.call(inp, hh ? hh + ':' + (mm.value || '00') : ''); look();
     inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true }));
   };
-  h.onchange = fire; mm.onchange = fire;
+  h.onchange = () => { inp.__tpSrc = 'h'; fire(); }; mm.onchange = () => { inp.__tpSrc = 'm'; fire(); };
   w.addEventListener('click', e => e.stopPropagation());
   inp.before(w); w.append(h, sep, mm, inp);
   new MutationObserver(look).observe(inp, { attributes: true, attributeFilter: ['class', 'disabled'] });
@@ -1794,6 +1794,7 @@ function bindInlineTimes(box, md, email, y, m) {
     if (document.body.contains(box) && !S.fixMode) paintMonth(box, md, email, y, m);
   };
   $$('input.tin.live', box).forEach(inp => {
+    tpUpgrade(inp);
     inp.dataset.prev = inp.value;
     inp.onclick = e => e.stopPropagation();
     inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } };
@@ -1812,7 +1813,16 @@ function bindInlineTimes(box, md, email, y, m) {
         repaint();
       } catch (err) { busy = false; inp.value = inp.dataset.prev; inp.classList.remove('saving'); fail(err); }
     };
-    inp.onchange = save;
+    // v6.29: čas se vybírá dvěma seznamy (hodiny + minuty) → neukládat hned po změně hodin, ale až po výběru minut,
+    // po opuštění výběru nebo 1,5 s po poslední změně (jeden požadavek místo dvou, žádný mezistav s chybou návaznosti)
+    let tmr = null;
+    const go = () => { if (tmr) { clearTimeout(tmr); tmr = null; save(); } };
+    inp.onchange = e => {
+      clearTimeout(tmr); tmr = setTimeout(go, 1500);
+      if (inp.__tpSrc === 'm') go(); // minuty vybrány → hotovo, uložit hned
+    };
+    const wrap = inp.parentNode;
+    if (wrap && wrap.classList && wrap.classList.contains('tpick')) wrap.addEventListener('focusout', e => { if (!wrap.contains(e.relatedTarget)) go(); });
   });
   $$('select.psel.live', box).forEach(sel => {
     sel.dataset.prev = sel.value;
