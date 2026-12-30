@@ -607,8 +607,11 @@ div.tgrp { font-size: 14px; padding: 8px 2px 2px; white-space: nowrap; overflow:
 .modal-b.stale .dstats, .modal-b.pending .dstats { animation: dpulse 1.1s ease-in-out infinite; }
 @keyframes dpulse { 0%, 100% { opacity: .35; } 50% { opacity: .7; } }
 @media (prefers-reduced-motion: reduce) { .modal-b.stale .dstats, .modal-b.pending .dstats { animation: none; opacity: .5; } }
-.modal-b.pending .act, .modal-b.pending #ef button[type=submit], .modal-b.pending .bseg { pointer-events: none; opacity: .5; }
-.modal-b.pending #ef button[type=submit]::after { content: '…'; }
+.modal-b.pending .bseg { pointer-events: none; opacity: .5; }
+#saveq { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 60; background: var(--card, #fff); color: inherit; border: 1px solid rgba(0,0,0,.12); border-radius: 999px; padding: 6px 14px 6px 10px; font-size: 13px; box-shadow: 0 2px 10px rgba(0,0,0,.15); display: none; align-items: center; gap: 8px; }
+#saveq.on { display: flex; }
+#saveq .bspin { margin: 0; }
+.tin.saving, .psel.saving, .tpick.saving select { opacity: .6; }
 /* PC: kompaktnější řádky v tabulkách přehledů a v hromadné opravě */
 .ttbl td { padding-top: 5px; padding-bottom: 5px; }
 /* PC: tabulky přehledů jen tak široké, jak potřebují (sloupce u sebe, ne roztažené přes celou obrazovku) */
@@ -806,7 +809,7 @@ async function callNet(action, args) {
 let NET = 0, BUSY = null, busyT = null;
 document.addEventListener('submit', e => {
   const f = e.target, b = e.submitter || $('button[type=submit],button:not([type])', f);
-  if (!b || f.id === 'lf' || f.id === 'aq') return;
+  if (!b || f.id === 'lf' || f.id === 'aq' || f.id === 'ef') return; // ef = detail dne, ukládá se na pozadí
   if (b.classList.contains('busy')) { e.preventDefault(); e.stopImmediatePropagation(); return; }
   if (BUSY) unBusy();
   const txt = b.textContent.trim();
@@ -1503,6 +1506,50 @@ function pickProject(title, cb, current) {
 /* ================================================================
  *  DETAIL DNE – záznamy, opravy, historie
  * ================================================================ */
+/* v6.31: ukládání na pozadí – změna se ukáže hned, požadavky jdou na server jeden po druhém (zachová se pořadí a návaznost),
+   dole se ukazuje „Ukládám…“; při chybě se den načte znovu ze serveru a ukáže se hláška */
+const SAVEQ = []; let SAVEQ_RUN = false, TMPN = 0;
+function bgSave(job) { job.seq = S.viewSeq; SAVEQ.push(job); qBadge(); runQ(); }
+function qPendingDay(key) { return SAVEQ.slice(1).some(j => j.key === key); }
+async function runQ() {
+  if (SAVEQ_RUN) return; SAVEQ_RUN = true;
+  let moved = false;
+  while (SAVEQ.length) {
+    const j = SAVEQ[0];
+    try { const d = await callNet(j.action, j.args); try { if (j.ok) j.ok(d); } catch (e) {} }
+    catch (err) { try { if (j.bad) j.bad(err); } catch (e) {} fail(new Error('Neuloženo: ' + (err && err.message ? err.message : err))); }
+    if (j.seq !== S.viewSeq) moved = true;
+    SAVEQ.shift(); qBadge();
+  }
+  SAVEQ_RUN = false;
+  // uživatel mezitím přešel na jiný den/měsíc → ať tam nezůstanou data načtená před uložením
+  if (moved && !$('.modal-bg') && !$('.cfm-bg') && !S.fixMode && !S.teamFix) {
+    const el = $('#main');
+    if (S.view === 'team') VIEWS.team(el, {}).catch(() => {});
+    else if (S.view === 'my' && S.myP) VIEWS.my(el, S.myP).catch(() => {});
+  }
+}
+function qBadge() {
+  let b = $('#saveq');
+  if (!b) { b = document.createElement('div'); b.id = 'saveq'; b.setAttribute('role', 'status'); document.body.appendChild(b); }
+  b.classList.toggle('on', SAVEQ.length > 0);
+  b.innerHTML = SAVEQ.length ? '<span class="bspin"></span>Ukládám' + (SAVEQ.length > 1 ? ' (' + SAVEQ.length + ')' : '') + '…' : '';
+}
+window.addEventListener('beforeunload', e => { if (SAVEQ.length) { e.preventDefault(); e.returnValue = ''; } });
+// odpověď serveru do otevřeného detailu dne (jen když na stejný den nečeká další změna a uživatel zrovna nepíše)
+function dayApply(m, nd, onChange) {
+  setDayCache(nd);
+  if (qPendingDay(dayKey(nd.user.email, nd.date))) return;
+  const draw = () => { if (!document.body.contains(m)) return; if (dayBusy(m)) return setTimeout(draw, 600); renderDay(m, nd, onChange); };
+  draw();
+  if (onChange) onChange(nd);
+}
+// po chybě: den znovu ze serveru
+function dayResync(m, email, date, onChange) {
+  delete DAYC[dayKey(email, date)];
+  fetchDay(email, date).then(nd => { if (document.body.contains(m)) renderDay(m, nd, onChange); if (onChange) onChange(nd); }).catch(() => {});
+}
+
 /* detail dne: paměť (DAYC) + sdílené rozběhnuté požadavky (DAYP) – otevře se hned z paměti a čerstvá data se doplní */
 const DAYC = {}, DAYP = {};
 function dayKey(email, date) { return email + '|' + date; }
@@ -1619,28 +1666,28 @@ function renderDay(m, d, onChange) {
     f.onsubmit = async e => {
       e.preventDefault();
       if (f.time.value === '24:00' && f.type.value !== 'OUT') return fail(new Error('Čas 24:00 (půlnoc) jde zadat jen u odchodu.'));
-      const b = $('button[type=submit]', f); b.disabled = true;
+      if (!f.time.value) return fail(new Error('Zadejte čas.'));
       const a = { id: f.id.value, email: d.user.email, date: d.date, time: f.time.value, type: f.type.value, projectId: f.type.value === 'IN' ? f.projectId.value : '', note: f.note.value };
-      // záznam se v seznamu ukáže hned, souhrny se dopočítají po odpovědi serveru
-      renderDay(m, dayOptimistic(d, x => {
+      // záznam se v seznamu ukáže hned (formulář je hned volný), uloží se na pozadí; souhrny se dopočítají po odpovědi serveru
+      const d2 = dayOptimistic(d, x => {
         const ev = a.id ? x.events.filter(e => e.id === a.id)[0] : null;
         if (ev) Object.assign(ev, { time: a.time, type: a.type, projectId: a.projectId, note: a.note });
-        else x.events.push({ id: 'tmp', time: a.time, type: a.type, projectId: a.projectId, note: a.note, source: 'web' });
-      }), onChange);
-      try {
-        const nd = await call('saveEvent', a);
-        setDayCache(nd); toast('Uloženo');
-        if (document.body.contains(m)) renderDay(m, nd, onChange);
-        if (onChange) onChange(nd);
-      } catch (err) { if (document.body.contains(m)) renderDay(m, d, onChange); fail(err); }
+        else x.events.push({ id: 'tmp' + (++TMPN), time: a.time, type: a.type, projectId: a.projectId, note: a.note, source: 'web' });
+      });
+      DAYC[dayKey(d.user.email, d.date)] = Object.assign({}, d2, { __t: 0 });
+      renderDay(m, d2, onChange);
+      bgSave({ key: dayKey(a.email, a.date), action: 'saveEvent', args: a,
+        ok: nd => dayApply(m, nd, onChange), bad: () => dayResync(m, a.email, a.date, onChange) });
     };
     $$('[data-ed]', m).forEach(b => b.onclick = () => {
+      if (/^tmp/.test(b.dataset.ed)) return toast('Záznam se ještě ukládá – za chvilku ho půjde upravit.');
       const ev = d.events.filter(x => x.id === b.dataset.ed)[0];
       f.id.value = ev.id; f.time.value = ev.time; f.type.value = ev.type; f.projectId.value = ev.projectId || ''; f.note.value = ev.note || '';
       $('#eft', m).textContent = 'Upravit záznam ' + ev.time; $('#efc', m).style.display = ''; syncType();
       f.scrollIntoView({ behavior: 'smooth' });
     });
     $$('[data-del]', m).forEach(b => b.onclick = async () => {
+      if (/^tmp/.test(b.dataset.del)) return toast('Záznam se ještě ukládá – za chvilku ho půjde smazat.');
       const ev = d.events.filter(x => x.id === b.dataset.del)[0] || {};
       const det = '<div class="cfm-ev"><div class="cfm-t">' + esc(ev.time || '') + (ev.origTime ? ' <span class="muted small">(' + esc(ev.origTime) + ')</span>' : '') + '</div>' +
         '<div><b>' + esc(S.boot.settings.eventTypes[ev.type] || ev.type || '') + '</b>' +
@@ -1650,13 +1697,11 @@ function renderDay(m, d, onChange) {
       if (!await askConfirm('Smazat záznam?', det, 'Smazat', true)) return;
       if (b.classList.contains('busy')) return;
       const delId = b.dataset.del;
-      renderDay(m, dayOptimistic(d, x => { x.events = x.events.filter(e => e.id !== delId); }), onChange);
-      try {
-        const nd = await call('deleteEvent', { id: delId });
-        setDayCache(nd); toast('Smazáno');
-        if (document.body.contains(m)) renderDay(m, nd, onChange);
-        if (onChange) onChange(nd);
-      } catch (err) { if (document.body.contains(m)) renderDay(m, d, onChange); fail(err); }
+      const d2 = dayOptimistic(d, x => { x.events = x.events.filter(e => e.id !== delId); });
+      DAYC[dayKey(d.user.email, d.date)] = Object.assign({}, d2, { __t: 0 });
+      renderDay(m, d2, onChange);
+      bgSave({ key: dayKey(d.user.email, d.date), action: 'deleteEvent', args: { id: delId },
+        ok: nd => dayApply(m, nd, onChange), bad: () => dayResync(m, d.user.email, d.date, onChange) });
     });
   }
 }
@@ -1788,6 +1833,7 @@ function recalcSum(md) { let net = 0, fund = 0, abs = 0; md.days.forEach(d => { 
 function patchDay(md, nd) { const i = md.days.findIndex(x => x.date === nd.date); if (i < 0) return; const fut = md.days[i].future; md.days[i] = nd; md.days[i].future = fut; recalcSum(md); }
 function fixCount(md) { let n = 0; md.days.forEach(d => d.events.forEach(ev => { const t = S.fixEdits && S.fixEdits[ev.id]; const p = S.fixProj && S.fixProj[ev.id]; const tc = t !== undefined && t !== ev.time; const pc = p !== undefined && p !== (ev.projectId || ''); if (tc || pc) n++; })); return n; }
 
+function renderMonthIntoSafe(box, email, y, m) { if (document.body.contains(box) && !S.fixMode) renderMonthInto(box, email, y, m).catch(() => {}); }
 async function renderMonthInto(box, email, y, m) {
   loading(box);
   const md = await call('month', { email: email, year: y, month: m });
@@ -1835,20 +1881,17 @@ function bindInlineTimes(box, md, email, y, m) {
     inp.dataset.prev = inp.value;
     inp.onclick = e => e.stopPropagation();
     inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } };
-    let busy = false;
-    const save = async () => {
-      const v = inp.value, id = inp.dataset.ev, date = inp.dataset.date;
-      if (busy || v === inp.dataset.prev) return;
-      if (!v) { inp.value = inp.dataset.prev; return; }
-      const ev = findEv(md, date, id); if (!ev) { inp.value = inp.dataset.prev; return; }
-      busy = true; inp.classList.add('saving');
-      try {
-        const nd = await call('saveEvent', { id: id, email: email, date: date, time: v, type: ev.type, projectId: ev.projectId || '', note: ev.note || '' });
-        inp.dataset.prev = v; setDayCache(nd); patchDay(md, nd); toast('Čas uložen');
-        busy = false; inp.classList.remove('saving');
-        if (inp.value !== v) return save(); // mezitím přepsáno znovu → uložit i poslední hodnotu
-        repaint();
-      } catch (err) { busy = false; inp.value = inp.dataset.prev; inp.classList.remove('saving'); fail(err); }
+    // v6.31: uložení na pozadí (fronta) – políčko je hned volné, další změny se řadí za sebe
+    const save = () => {
+      const v = inp.value, id = inp.dataset.ev, date = inp.dataset.date, old = inp.dataset.prev;
+      if (v === old) return;
+      if (!v) { inp.value = old; return; }
+      const ev = findEv(md, date, id); if (!ev) { inp.value = old; return; }
+      inp.dataset.prev = v; ev.time = v; inp.classList.add('saving'); delete DAYC[dayKey(email, date)];
+      const key = dayKey(email, date);
+      bgSave({ key: key, action: 'saveEvent', args: { id: id, email: email, date: date, time: v, type: ev.type, projectId: ev.projectId || '', note: ev.note || '' },
+        ok: nd => { if (qPendingDay(key)) return; inp.classList.remove('saving'); setDayCache(nd); patchDay(md, nd); repaint(); },
+        bad: () => { inp.classList.remove('saving'); if (inp.dataset.prev === v) { inp.dataset.prev = old; inp.value = old; } ev.time = old; renderMonthIntoSafe(box, email, y, m); } });
     };
     // v6.29: čas se vybírá dvěma seznamy (hodiny + minuty) → neukládat hned po změně hodin, ale až po výběru minut,
     // po opuštění výběru nebo 1,5 s po poslední změně (jeden požadavek místo dvou, žádný mezistav s chybou návaznosti)
@@ -1868,11 +1911,11 @@ function bindInlineTimes(box, md, email, y, m) {
       const v = sel.value, id = sel.dataset.ev, date = sel.dataset.date;
       if (v === sel.dataset.prev) return;
       const ev = findEv(md, date, id); if (!ev) { sel.value = sel.dataset.prev; return; }
-      sel.disabled = true; sel.classList.add('saving');
-      try {
-        const nd = await call('saveEvent', { id: id, email: email, date: date, time: ev.time, type: ev.type, projectId: v, note: ev.note || '' });
-        setDayCache(nd); patchDay(md, nd); toast('Projekt uložen'); sel.disabled = false; sel.classList.remove('saving'); sel.dataset.prev = v; repaint();
-      } catch (err) { sel.value = sel.dataset.prev; sel.disabled = false; sel.classList.remove('saving'); fail(err); }
+      const old = sel.dataset.prev, key = dayKey(email, date);
+      sel.dataset.prev = v; ev.projectId = v; sel.classList.add('saving'); delete DAYC[key];
+      bgSave({ key: key, action: 'saveEvent', args: { id: id, email: email, date: date, time: ev.time, type: ev.type, projectId: v, note: ev.note || '' },
+        ok: nd => { if (qPendingDay(key)) return; sel.classList.remove('saving'); setDayCache(nd); patchDay(md, nd); repaint(); },
+        bad: () => { sel.classList.remove('saving'); sel.value = old; sel.dataset.prev = old; ev.projectId = old; renderMonthIntoSafe(box, email, y, m); } });
     };
   });
 }
@@ -1967,7 +2010,7 @@ function renderFixMonth(box, md, email, y, m) {
 }
 
 VIEWS.my = async function (el, p) {
-  const ym = p.year ? p : ymNow();
+  const ym = p.year ? p : ymNow(); S.myP = { year: ym.year, month: ym.month };
   el.innerHTML = '<div class="row" style="margin-bottom:16px"><h1 style="margin:0">Moje docházka</h1><div class="spacer"></div>' + monthNav(ym.year, ym.month, 'mym') + '</div><div id="mbox"></div>';
   bindMonthNav(el, 'mym', (y, m) => navView('my', el, { year: y, month: m }));
   await renderMonthInto($('#mbox', el), S.boot.user.email, ym.year, ym.month);
