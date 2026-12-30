@@ -744,7 +744,8 @@ async function call(action, args) {
     if (SWR && SWR.seq === S.viewSeq) {
       const c = cGet(k);
       if (c && !(action === 'today' && c.d.date !== localDate())) {
-        if (!SWR.fresh) SWR.pending.push({ action: action, args: args, k: k, j: JSON.stringify(c.d) });
+        if (!SWR.fresh && !fresh20(c.t)) SWR.pending.push({ action: action, args: args, k: k, j: JSON.stringify(c.d) });
+        if (fresh20(c.t)) return c.d;
         return (action === 'today' || action === 'month') ? Object.assign({}, c.d, { __at: c.t }) : c.d;
       }
     }
@@ -776,10 +777,25 @@ function prefetch() {
   if (isMgr()) list.push(['users', undefined], ['dayAll', { date: localDate() }], ['projects', undefined]);
   list.forEach(x => callNet(x[0], x[1]).then(d => cSet(cKey(x[0], x[1]), d)).catch(() => {}));
 }
+/* v6.30: akce, které nic nemění; po jakékoli jiné akci (uložení, pípnutí…) se data z paměti před ní nepovažují za čerstvá */
+const RO_ACTIONS = { today: 1, dayAll: 1, month: 1, monthAll: 1, projects: 1, users: 1, absences: 1, dayDetail: 1, dayDetails: 1, projectReport: 1, audit: 1, bootstrap: 1, settings: 1, exportProjectReport: 1, exportXlsx: 1, exportPdf: 1, exportMoney: 1 };
+function fresh20(t) { return !!t && t > (S.mutAt || 0) && Date.now() - t < 20000; }
+// načtení dat dopředu (sousední den / měsíc) – při přechodu se pak zobrazí hned z paměti
+const WARM = {};
+function warm(action, args) {
+  const k = cKey(action, args), c = cGet(k);
+  if (WARM[k] || (c && c.t > (S.mutAt || 0) && Date.now() - c.t < 60000)) return;
+  WARM[k] = 1;
+  callNet(action, args).then(d => cSet(k, d)).catch(() => {}).then(() => { delete WARM[k]; });
+}
+// přechod uvnitř pohledu (jiný den, měsíc, pracovník) – stejně rychle jako přes menu: hned z paměti, čerstvá data na pozadí
+function navView(view, el, p) { S.viewSeq = (S.viewSeq || 0) + 1; return runView(view, el, p).catch(fail); }
 async function callNet(action, args) {
   NET++;
   let r;
-  try { r = await gs('api', S.token, action, args || {}, deviceTz()); } finally { NET--; checkBusy(); }
+  const mut = !RO_ACTIONS[action];
+  if (mut) S.mutAt = Date.now();
+  try { r = await gs('api', S.token, action, args || {}, deviceTz()); } finally { NET--; checkBusy(); if (mut) S.mutAt = Date.now(); }
   if (!r.ok) {
     if (r.code === 'AUTH') { doLogout(true); }
     throw new Error(r.error);
@@ -1492,12 +1508,27 @@ const DAYC = {}, DAYP = {};
 function dayKey(email, date) { return email + '|' + date; }
 function fetchDay(email, date) {
   const k = dayKey(email, date);
-  if (DAYP[k]) return DAYP[k];
-  const p = callNet('dayDetail', { email: email, date: date }).then(d => { d.__t = Date.now(); DAYC[k] = d; return d; });
+  if (DAYP[k]) return DAYP[k].then(x => x || fetchDay(email, date));
+  const t0 = Date.now();
+  const p = callNet('dayDetail', { email: email, date: date }).then(d => { d.__t = t0; if (!(DAYC[k] && DAYC[k].__t > t0)) DAYC[k] = d; return DAYC[k]; });
   DAYP[k] = p; p.then(() => { delete DAYP[k]; }, () => { delete DAYP[k]; });
   return p;
 }
 function prefetchDay(email, date) { const c = DAYC[dayKey(email, date)]; if (c && Date.now() - c.__t < 30000) return; fetchDay(email, date).catch(() => {}); }
+// v6.30: detaily více dnů jedním požadavkem (celý zobrazený měsíc / všichni pracovníci dne) – den se pak otevře hned
+function prefetchDays(items) {
+  const now = Date.now();
+  const need = items.filter(x => { const k = dayKey(x[0], x[1]), c = DAYC[k]; return !DAYP[k] && !(c && c.__t > (S.mutAt || 0) && now - c.__t < 60000); });
+  for (let i = 0; i < need.length; i += 31) {
+    const part = need.slice(i, i + 31), t0 = Date.now();
+    const p = callNet('dayDetails', { items: part.map(x => ({ email: x[0], date: x[1] })) });
+    part.forEach((x, j) => {
+      const k = dayKey(x[0], x[1]);
+      const q = p.then(arr => { const d = arr && arr[j]; if (!d) return null; d.__t = t0; if (!(DAYC[k] && DAYC[k].__t > t0)) DAYC[k] = d; return DAYC[k]; }, () => null);
+      DAYP[k] = q; q.then(() => { if (DAYP[k] === q) delete DAYP[k]; });
+    });
+  }
+}
 function setDayCache(nd) { if (nd && nd.user && nd.date && nd.events) { nd.__t = Date.now(); DAYC[dayKey(nd.user.email, nd.date)] = nd; } }
 function dropDayCache(email) { Object.keys(DAYC).forEach(k => { if (!email || k.indexOf(email + '|') === 0) delete DAYC[k]; }); }
 // najetí myší / dotyk na řádek = požadavek se rozběhne o chvilku dřív, než uživatel klikne
@@ -1506,6 +1537,7 @@ function dayBusy(m) { const f = $('#ef', m), a = document.activeElement; return 
 async function openDay(email, date, onChange) {
   const k = dayKey(email, date), cached = DAYC[k];
   const m = openModal('Detail dne', cached ? '' : '<div class="loading"><div class="spinner"></div></div>', true);
+  if (cached && fresh20(cached.__t)) return renderDay(m, cached, onChange); // načteno před chvílí → bez dalšího požadavku
   if (cached) { renderDay(m, cached, onChange); m.classList.add('stale'); }
   try {
     const d = await fetchDay(email, date);
@@ -1759,11 +1791,15 @@ function fixCount(md) { let n = 0; md.days.forEach(d => d.events.forEach(ev => {
 async function renderMonthInto(box, email, y, m) {
   loading(box);
   const md = await call('month', { email: email, year: y, month: m });
-  const fresh = !md.__at || !!(SWR && SWR.fresh); // z cache (__at) = stará data → skeleton; čerstvý fetch nebo revalidace = zobraz
+  const fresh = !md.__at || !!(SWR && SWR.fresh) || fresh20(md.__at); // z cache (__at) = stará data → skeleton; čerstvý fetch, revalidace nebo načteno před chvílí = zobraz
   if (md.__at) delete md.__at;
   const key = email + '|' + y + '|' + m;
   if (S.fixMode && S.fixKey !== key) { S.fixMode = false; S.fixEdits = {}; S.fixProj = {}; } // přechod na jiný měsíc ukončí režim oprav
   paintMonth(box, md, email, y, m, fresh);
+  // sousední měsíce dopředu (budoucí ne)
+  const pv = m === 1 ? [y - 1, 12] : [y, m - 1], nx = m === 12 ? [y + 1, 1] : [y, m + 1], now = ymNow();
+  warm('month', { email: email, year: pv[0], month: pv[1] });
+  if (nx[0] * 12 + nx[1] <= now.year * 12 + now.month) warm('month', { email: email, year: nx[0], month: nx[1] });
 }
 
 function paintMonth(box, md, email, y, m, fresh) {
@@ -1781,6 +1817,7 @@ function paintMonth(box, md, email, y, m, fresh) {
   $$('[data-day]', box).forEach(b => b.onclick = e => { e.stopPropagation(); openDay(email, b.dataset.day, reload); });
   $$('[data-date]', box).forEach(tr => tr.onclick = () => openDay(email, tr.dataset.date, reload));
   hoverPrefetch($$('[data-date], [data-day]', box), n => [email, n.dataset.date || n.dataset.day]);
+  prefetchDays(md.days.filter(d => !d.future && d.date <= localDate()).map(d => [email, d.date]));
   bindInlineTimes(box, md, email, y, m);
   window.scrollTo(0, sy);
 }
@@ -1932,7 +1969,7 @@ function renderFixMonth(box, md, email, y, m) {
 VIEWS.my = async function (el, p) {
   const ym = p.year ? p : ymNow();
   el.innerHTML = '<div class="row" style="margin-bottom:16px"><h1 style="margin:0">Moje docházka</h1><div class="spacer"></div>' + monthNav(ym.year, ym.month, 'mym') + '</div><div id="mbox"></div>';
-  bindMonthNav(el, 'mym', (y, m) => VIEWS.my(el, { year: y, month: m }));
+  bindMonthNav(el, 'mym', (y, m) => navView('my', el, { year: y, month: m }));
   await renderMonthInto($('#mbox', el), S.boot.user.email, ym.year, ym.month);
 };
 
@@ -1954,7 +1991,7 @@ VIEWS.team = async function (el, p) {
     '<select id="tu"><option value="ALL">Všichni aktivní pracovníci</option>' + users.filter(u => u.active).map(u => '<option value="' + esc(u.email) + '"' + (st.email === u.email ? ' selected' : '') + '>' + esc(u.name) + '</option>').join('') + '</select>' +
     (isMgr() ? '<button class="btn" id="tmulti">Vícedenní práce</button>' : '') +
     '</div></div><div id="tbox"></div>';
-  $$('[data-m]', el).forEach(b => b.onclick = () => VIEWS.team(el, { mode: b.dataset.m }));
+  $$('[data-m]', el).forEach(b => b.onclick = () => navView('team', el, { mode: b.dataset.m }));
   const mb = $('#tmulti', el);
   if (mb) mb.onclick = () => {
     // výchozí den: v režimu Den vybraný den, v režimu Měsíc dnešek (je-li v zobrazeném měsíci), jinak 1. den měsíce
@@ -1962,11 +1999,11 @@ VIEWS.team = async function (el, p) {
     const d0 = st.mode === 'day' ? st.date : (localDate().slice(0, 7) === ym ? localDate() : ym + '-01');
     multiDayForm(d0, () => VIEWS.team(el, {}), st.email !== 'ALL' ? [st.email] : []).catch(fail);
   };
-  $('#tu', el).onchange = e => VIEWS.team(el, { email: e.target.value });
+  $('#tu', el).onchange = e => navView('team', el, { email: e.target.value });
   if (st.mode === 'day') {
-    $('#td', el).onchange = e => VIEWS.team(el, { date: e.target.value });
-    $$('[data-dn]', el).forEach(b => b.onclick = () => { if (+b.dataset.dn === 0) return VIEWS.team(el, { date: localDate() }); const d = new Date(st.date + 'T12:00:00'); d.setDate(d.getDate() + (+b.dataset.dn)); VIEWS.team(el, { date: localDate(d) }); });
-  } else bindMonthNav(el, 'tm', (y, m) => VIEWS.team(el, { year: y, month: m }));
+    $('#td', el).onchange = e => navView('team', el, { date: e.target.value });
+    $$('[data-dn]', el).forEach(b => b.onclick = () => { if (+b.dataset.dn === 0) return navView('team', el, { date: localDate() }); const d = new Date(st.date + 'T12:00:00'); d.setDate(d.getDate() + (+b.dataset.dn)); navView('team', el, { date: localDate(d) }); });
+  } else bindMonthNav(el, 'tm', (y, m) => navView('team', el, { year: y, month: m }));
   const box = $('#tbox', el);
   loading(box);
   if (st.mode === 'month' && st.email !== 'ALL') return renderMonthInto(box, st.email, st.year, st.month);
@@ -1983,11 +2020,14 @@ VIEWS.team = async function (el, p) {
         '<td class="num" style="color:' + (r.sum.saldoMin < 0 ? 'var(--bad)' : 'var(--ok)') + '">' + (r.sum.saldoMin > 0 ? '+' : '') + dur(r.sum.saldoMin) + '</td><td class="num">' + r.sum.workedDays + '</td><td>' + (r.missing ? badge(r.missing + '×', 'bad') : '') + '</td></tr>').join('')
         : '<tr><td colspan="7" class="empty">Nikdo nemá odpracovanou dobu</td></tr>') + '</tbody></table></div>' + hiddenNote(all.length - list.length);
     bindHidden(box, el);
-    $$('[data-u]', box).forEach(tr => tr.onclick = () => VIEWS.team(el, { email: tr.dataset.u }));
+    $$('[data-u]', box).forEach(tr => tr.onclick = () => navView('team', el, { email: tr.dataset.u }));
+    { const y = st.year, m = st.month, now = ymNow(); warm('monthAll', m === 1 ? { year: y - 1, month: 12 } : { year: y, month: m - 1 });
+      const nx = m === 12 ? { year: y + 1, month: 1 } : { year: y, month: m + 1 }; if (nx.year * 12 + nx.month <= now.year * 12 + now.month) warm('monthAll', nx); }
     return;
   }
   paintTeamDay(box, el, st, await call('dayAll', { date: st.date }));
   startTeamPoll(box, el, st);
+  { const d = new Date(st.date + 'T12:00:00'); d.setDate(d.getDate() - 1); warm('dayAll', { date: localDate(d) }); d.setDate(d.getDate() + 2); if (localDate(d) <= localDate()) warm('dayAll', { date: localDate(d) }); }
 };
 function paintTeamDay(box, el, st, raw) {
   if (S.teamFix) return; // během hromadné opravy nepřepisovat rozpracované změny (živá obnova)
@@ -2049,6 +2089,7 @@ function paintTeamDay(box, el, st, raw) {
   };
   $$('[data-u]', box).forEach(tr => tr.onclick = () => openDay(tr.dataset.u, st.date, patched(tr.dataset.u)));
   hoverPrefetch($$('[data-u]', box), n => [n.dataset.u, st.date]);
+  prefetchDays($$('[data-u]', box).map(n => [n.dataset.u, st.date]).filter((x, i, a) => a.findIndex(y => y[0] === x[0]) === i));
   const fx = $('#tfixon', box); if (fx) fx.onclick = () => startTeamFix(box, el, st, list.map(r => r.user.email)).catch(fail);
 }
 
